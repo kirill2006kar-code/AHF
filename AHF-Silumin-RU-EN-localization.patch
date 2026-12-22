@@ -428,12 +428,19 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4496,1 +4499,1 @@
+@@ -4494,4 +4497,4 @@
+         col.addLayout(form)
 -        actions = QHBoxLayout(); self.connect_button = QPushButton("Проверить подключение")
 +        actions = QHBoxLayout(); self.connect_button = QPushButton("Подключение")
-@@ -5899,1 +5902,1 @@
+         self.connect_button.setObjectName("primary"); self.connect_button.clicked.connect(self.toggle_connection)
+         self.connection_status = label("Опрос читает FC02 (75 бит), аналоговые регистры 0x0000–0x0087 и CT location 0x2022. Настройки изменяются на вкладке «Параметры».")
+@@ -5897,4 +5900,4 @@
+         if getattr(self, "_closing", False):
+             QTimer.singleShot(0, self.close)
+             return
 -        self.connect_button.setEnabled(True); self.connect_button.setText("Проверить подключение")
 +        self.connect_button.setEnabled(True); self.connect_button.setText("Подключение")
+         self.connect_button.setObjectName("primary"); self.connect_button.setStyleSheet("")
 --- a/ui/phasor_widget.py
 +++ b/ui/phasor_widget.py
 @@ -263,13 +263,16 @@
