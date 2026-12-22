@@ -78,7 +78,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean Silumin_Vostok_AHF_Control.spec
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
 
-      - name: Create installer and update package
+      - name: Build standalone installer
         working-directory: ahf-source
         shell: pwsh
         run: |
@@ -86,19 +86,14 @@ jobs:
           $match = [regex]::Match($content, '(?m)^APP_VERSION\s*=\s*"(?<version>[^"]+)"')
           if (!$match.Success) { throw "APP_VERSION was not found in version.py." }
           $version = $match.Groups["version"].Value
-          python scripts/build_update_packages.py --version "$version" --repo "$env:GITHUB_REPOSITORY"
-          if ($LASTEXITCODE -ne 0) { throw "Update package generation failed." }
           & "$env:ISCC_PATH" "/DAppVersion=$version" "installer\AHF-Silumin.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
           if (!(Test-Path "dist/AHF-Silumin-Setup.exe")) { throw "Installer output was not created." }
 
-      - name: Upload installer as a downloadable artifact
+      - name: Upload standalone installer
         uses: actions/upload-artifact@v4
         with:
-          name: AHF-Silumin-RU-EN-Windows-Installer
-          path: |
-            ahf-source/dist/AHF-Silumin-Setup.exe
-            ahf-source/dist/AHF-Silumin-FullUpdate.zip
-            ahf-source/dist/AHF-Silumin-Manifest.json
+          name: AHF-Silumin-RU-EN-Setup
+          path: ahf-source/dist/AHF-Silumin-Setup.exe
           if-no-files-found: error
           retention-days: 14
