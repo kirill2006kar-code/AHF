@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - "AHF-Silumin-RU-EN-localization.patch"
-      - ".github/workflows/build-windows-installer.yml"
       - "scripts/configure_release.py"
       - "BUILD_TRIGGER.txt"
   workflow_dispatch:
