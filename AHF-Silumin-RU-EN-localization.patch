@@ -182,7 +182,7 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,197 @@
+@@ -1858,3 +1969,204 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
  })
@@ -379,6 +379,13 @@
 +    "Нет корректных данных": "No valid data",
 +    "Предварительная оценка I−U. Общая временная привязка токового и напряженческого захватов не подтверждена.": "Preliminary I−U estimate. A common time reference between current and voltage captures has not been confirmed.",
 +    "Фаза относительно начала собственного waveform-буфера; общая опора с напряжением не подтверждена.": "Phase relative to the start of its own waveform buffer; a common reference with voltage has not been confirmed.",
++    "ПАРАМЕТРЫ ОТОБРАЖЕНИЯ": "DISPLAY SETTINGS",
++    "СРАВНЕНИЕ ТРЁХ ФАЗ · L1 ЖЁЛТЫЙ / L2 ЗЕЛЁНЫЙ / L3 КРАСНЫЙ": "THREE-PHASE COMPARISON · L1 YELLOW / L2 GREEN / L3 RED",
++    "ТАБЛИЦА ИЗМЕРЕНИЙ": "MEASUREMENT TABLE",
++    "НАСТРОЙКА ГАРМОНИК H2–H50": "HARMONIC SETTINGS H2–H50",
++    "НАСТРОЙКА ГАРМОНИК H2-H50": "HARMONIC SETTINGS H2-H50",
++    "АКТИВНЫЕ АВАРИИ": "ACTIVE FAULTS",
++    "ИСТОРИЯ ИЗМЕНЕНИЙ ЗА ТЕКУЩИЙ ЗАПУСК": "CHANGE HISTORY FOR THIS SESSION",
 +})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
