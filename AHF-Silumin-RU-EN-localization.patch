@@ -182,7 +182,7 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,162 @@
+@@ -1858,3 +1969,197 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
  })
@@ -345,6 +345,41 @@
 +    "Канал": "Channel",
 +    "Статус": "Status",
 +})
++
++# Exact uppercase headings are produced by the dashboard panel() helper.
++TRANSLATIONS.update({
++    "СОСТОЯНИЕ AHF": "AHF STATUS",
++    "НОМИНАЛЬНЫЙ ТОК": "RATED CURRENT",
++    "АКТИВНАЯ КОМПЕНСАЦИЯ": "ACTIVE COMPENSATION",
++    "СОСТОЯНИЕ СВЯЗИ": "CONNECTION STATUS",
++    "ТОКИ ПО ФАЗАМ": "PHASE CURRENTS",
++    "THDI · СЕТЬ / НАГРУЗКА": "THDI · GRID / LOAD",
++    "ТРЕНД КАЧЕСТВА ЭЛЕКТРОЭНЕРГИИ": "POWER QUALITY TREND",
++    "ДОПОЛНИТЕЛЬНЫЕ ПАРАМЕТРЫ": "ADDITIONAL PARAMETERS",
++    "ФАЗОР СЕТИ": "GRID PHASOR",
++    "ГАРМОНИКИ · GRID THDI": "HARMONICS · GRID THDI",
++    "ТОК НАГРУЗКИ · LOAD I": "LOAD CURRENT · LOAD I",
++    "ТОК КОМПЕНСАЦИИ · COMP. I": "COMPENSATION CURRENT · COMP. I",
++    "ТОК СЕТИ · GRID I": "GRID CURRENT · GRID I",
++    "ФАЗА L1": "PHASE L1",
++    "ФАЗА L2": "PHASE L2",
++    "ФАЗА L3": "PHASE L3",
++    "Сеть / нагрузка": "Grid / load",
++    "Напряжение L1": "Voltage L1",
++    "Напряжение L2": "Voltage L2",
++    "Напряжение L3": "Voltage L3",
++    "Ток L1": "Current L1",
++    "Ток L2": "Current L2",
++    "Ток L3": "Current L3",
++    "Компенсация L1": "Compensation L1",
++    "Компенсация L2": "Compensation L2",
++    "Компенсация L3": "Compensation L3",
++    "Угол выборки": "Sample angle",
++    "К L1 группы": "Relative to group L1",
++    "Нет корректных данных": "No valid data",
++    "Предварительная оценка I−U. Общая временная привязка токового и напряженческого захватов не подтверждена.": "Preliminary I−U estimate. A common time reference between current and voltage captures has not been confirmed.",
++    "Фаза относительно начала собственного waveform-буфера; общая опора с напряжением не подтверждена.": "Phase relative to the start of its own waveform buffer; a common reference with voltage has not been confirmed.",
++})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
 @@ -41,12 +41,21 @@
@@ -370,3 +405,85 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
+
+--- a/ui/connection_window.py
++++ b/ui/connection_window.py
+@@ -387,8 +387,11 @@
+     def _fit_font(self) -> None:
+         if not hasattr(self, "_max_px"):
+             return
+         available = max(1, self.contentsRect().width() - 2)
+         text = self._source_text or " "
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        if language_manager is not None:
++            text = language_manager.translate(text)
+         font = self.font()
+         for size in range(self._max_px, self._min_px - 1, -1):
+             font.setPixelSize(size)
+--- a/ui/phasor_widget.py
++++ b/ui/phasor_widget.py
+@@ -263,11 +263,14 @@
+         for row, (signal, label, _addresses, _rms) in enumerate((entry for entry in SIGNALS for _ in PHASES)):
+             phase = PHASES[row % 3]
+             values = (f"{label} {phase}", "—", "—", "—", "—", "Нет данных")
+             for col, text in enumerate(values):
+                 item = QTableWidgetItem(text)
+                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                 if col == 0:
+                     item.setForeground(PHASE_COLORS[phase])
+                     font = item.font(); font.setBold(True); item.setFont(font)
+                 self.table.setItem(row, col, item)
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        if language_manager is not None:
++            language_manager.apply(self.table)
+         self.table.verticalHeader().setDefaultSectionSize(26)
+         self.table.setMaximumHeight(9 * 27 + 36)
+         self.diagram = PhasorDiagram()
+@@ -330,7 +333,8 @@
+         row = 0
+         for signal, group in groups:
+             for phase in PHASES:
+                 channel = group.channels[phase]
+-                name = f"{signal} {phase}" if signal != "Comp" else f"Comp {phase}"
++                signal_label = next(label for key, label, _addresses, _rms in SIGNALS if key == signal)
++                name = f"{signal_label} {phase}"
+                 angle = channel.phase_absolute_deg
+@@ -366,6 +370,9 @@
+                                               or col == 5 and "не подтверж" in value.lower()
+                                               else "#e8eef7"))
+                 row += 1
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        if language_manager is not None:
++            language_manager.apply(self.table)
+         self.diagram.relative_mode = self.relative_button.isChecked()
+@@ -401,6 +408,9 @@
+             for col in range(1, self.table.columnCount()):
+                 self.table.item(row, col).setText("Нет данных")
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        if language_manager is not None:
++            language_manager.apply(self.table)
+ 
+--- a/tests/test_repository_sanity.py
++++ b/tests/test_repository_sanity.py
+@@ -73,3 +73,26 @@
+         self.assertIn("QApplication", imports)
+         self.assertIn("def _tr(text: str)", source)
+ 
++    def test_dashboard_and_phasor_translation_keys_exist(self) -> None:
++        expected = {
++            "СОСТОЯНИЕ AHF": "AHF STATUS",
++            "НОМИНАЛЬНЫЙ ТОК": "RATED CURRENT",
++            "АКТИВНАЯ КОМПЕНСАЦИЯ": "ACTIVE COMPENSATION",
++            "СОСТОЯНИЕ СВЯЗИ": "CONNECTION STATUS",
++            "ТОКИ ПО ФАЗАМ": "PHASE CURRENTS",
++            "THDI · СЕТЬ / НАГРУЗКА": "THDI · GRID / LOAD",
++            "Тренд качества электроэнергии": "Power quality trend",
++            "Напряжение L1": "Voltage L1",
++            "Ток L1": "Current L1",
++            "Компенсация L1": "Compensation L1",
++        }
++        for source, translated in expected.items():
++            with self.subTest(source=source):
++                self.assertEqual(TRANSLATIONS.get(source), translated)
++
++
