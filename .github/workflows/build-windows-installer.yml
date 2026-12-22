@@ -1,0 +1,104 @@
+name: Build RU-EN AHF Windows installer
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "AHF-Silumin-RU-EN-localization.patch"
+      - ".github/workflows/build-windows-installer.yml"
+      - "BUILD_TRIGGER.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Check out build configuration
+        uses: actions/checkout@v4
+
+      - name: Clone upstream AHF Control and apply localization patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git clone --depth 1 https://github.com/millirun-ctrl/AHF-Silumin.git ahf-source
+          if ($LASTEXITCODE -ne 0) { throw "Could not clone the upstream AHF-Silumin source." }
+          git -C ahf-source apply --check "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
+          if ($LASTEXITCODE -ne 0) { throw "Localization patch does not apply cleanly to the upstream source." }
+          git -C ahf-source apply "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
+          if ($LASTEXITCODE -ne 0) { throw "Could not apply the localization patch." }
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ahf-source/requirements.txt
+
+      - name: Install Python and packaging dependencies
+        working-directory: ahf-source
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "pyinstaller>=6.10,<7"
+
+      - name: Validate source and run tests
+        working-directory: ahf-source
+        shell: pwsh
+        run: |
+          python -m compileall -q main.py ui services communication scripts tests
+          if ($LASTEXITCODE -ne 0) { throw "Python compilation check failed." }
+          python -m unittest discover -s tests -p "test_*.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "Unit tests failed." }
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($iscc) {
+            $isccPath = $iscc.Source
+          } else {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+            )
+            $isccPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (!$isccPath) { throw "Inno Setup compiler ISCC.exe was not found." }
+          "ISCC_PATH=$isccPath" >> $env:GITHUB_ENV
+
+      - name: Build Windows application
+        working-directory: ahf-source
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean Silumin_Vostok_AHF_Control.spec
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
+
+      - name: Create installer and update package
+        working-directory: ahf-source
+        shell: pwsh
+        run: |
+          $content = Get-Content "version.py" -Raw
+          $match = [regex]::Match($content, '(?m)^APP_VERSION\s*=\s*"(?<version>[^"]+)"')
+          if (!$match.Success) { throw "APP_VERSION was not found in version.py." }
+          $version = $match.Groups["version"].Value
+          python scripts/build_update_packages.py --version "$version" --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw "Update package generation failed." }
+          & "$env:ISCC_PATH" "/DAppVersion=$version" "installer\AHF-Silumin.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+          if (!(Test-Path "dist/AHF-Silumin-Setup.exe")) { throw "Installer output was not created." }
+
+      - name: Upload installer as a downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AHF-Silumin-RU-EN-Windows-Installer
+          path: |
+            ahf-source/dist/AHF-Silumin-Setup.exe
+            ahf-source/dist/AHF-Silumin-FullUpdate.zip
+            ahf-source/dist/AHF-Silumin-Manifest.json
+          if-no-files-found: error
+          retention-days: 14
