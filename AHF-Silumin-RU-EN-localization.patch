@@ -348,9 +348,6 @@
 +    "I−U (предв.)": "I−U (preliminary)",
 +    "Канал": "Channel",
 +    "Статус": "Status",
-+    "Обновлений нет.": "No updates available.",
-+    "Текущая версия:": "Current version:",
-+    "Последняя версия GitHub:": "Latest GitHub version:",
 +})
 +
 +# Exact uppercase headings are produced by the dashboard panel() helper.
