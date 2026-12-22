@@ -8,6 +8,7 @@ on:
       - "AHF-Silumin-RU-EN-localization.patch"
       - "scripts/configure_release.py"
       - "BUILD_TRIGGER.txt"
+      - "RELEASE_VERSION_OVERRIDE.txt"
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   build-and-release:
+    if: github.event.head_commit.message != 'Consume one-shot release version override'
     runs-on: windows-latest
     steps:
       - name: Check out build configuration
@@ -54,7 +56,20 @@ jobs:
       - name: Configure app version and update channel
         shell: pwsh
         run: |
-          python "$env:GITHUB_WORKSPACE/scripts/configure_release.py" --repo "$env:GITHUB_REPOSITORY" --source "$env:GITHUB_WORKSPACE/ahf-source/version.py" --installer-source "$env:GITHUB_WORKSPACE/ahf-source/installer/AHF-Silumin.iss" --base-version "1.8.40"
+          $arguments = @(
+            "--repo", "$env:GITHUB_REPOSITORY",
+            "--source", "$env:GITHUB_WORKSPACE/ahf-source/version.py",
+            "--installer-source", "$env:GITHUB_WORKSPACE/ahf-source/installer/AHF-Silumin.iss",
+            "--base-version", "1.8.40"
+          )
+          $overridePath = Join-Path $env:GITHUB_WORKSPACE "RELEASE_VERSION_OVERRIDE.txt"
+          if (Test-Path $overridePath) {
+            $requestedVersion = (Get-Content -Raw $overridePath).Trim()
+            if ([string]::IsNullOrWhiteSpace($requestedVersion)) { throw "Release version override file is empty." }
+            $arguments += @("--version", $requestedVersion)
+            "Rebuilding exact release version $requestedVersion"
+          }
+          python "$env:GITHUB_WORKSPACE/scripts/configure_release.py" @arguments
           if ($LASTEXITCODE -ne 0) { throw "Could not configure application and installer version or update channel." }
 
       - name: Install Python and packaging dependencies
@@ -154,5 +169,25 @@ jobs:
           - The localization patch does not intentionally modify Modbus communications, register mapping or compensation algorithms.
           "@
 
-          gh release create $tag @assets --repo "$env:GITHUB_REPOSITORY" --title "AHF Control $env:APP_VERSION" --notes $notes
-          if ($LASTEXITCODE -ne 0) { throw "Could not publish GitHub Release $tag." }
+          gh release view $tag --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --repo "$env:GITHUB_REPOSITORY" --clobber
+          } else {
+            gh release create $tag @assets --repo "$env:GITHUB_REPOSITORY" --title "AHF Control $env:APP_VERSION" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish or replace GitHub Release $tag." }
+
+      - name: Consume one-time release version override
+        if: success() && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $overridePath = Join-Path $env:GITHUB_WORKSPACE "RELEASE_VERSION_OVERRIDE.txt"
+          if (Test-Path $overridePath) {
+            $apiPath = "repos/$env:GITHUB_REPOSITORY/contents/RELEASE_VERSION_OVERRIDE.txt"
+            $fileInfo = gh api $apiPath | ConvertFrom-Json
+            if (!$fileInfo.sha) { throw "Could not resolve override file SHA for one-time cleanup." }
+            gh api --method DELETE $apiPath -f message="Consume one-shot release version override" -f sha="$($fileInfo.sha)" -f branch="main"
+            if ($LASTEXITCODE -ne 0) { throw "Could not remove one-time release override file." }
+          }
