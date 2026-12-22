@@ -31,6 +31,13 @@ jobs:
           git -C ahf-source apply "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
           if ($LASTEXITCODE -ne 0) { throw "Could not apply the localization patch." }
 
+          $connectionWindow = Join-Path $PWD "ui/connection_window.py"
+          $connectionSource = [System.IO.File]::ReadAllText($connectionWindow, [System.Text.Encoding]::UTF8)
+          $labelCount = [regex]::Matches($connectionSource, [regex]::Escape("Проверить подключение")).Count
+          if ($labelCount -ne 2) { throw "Expected exactly 2 connection-button labels, found $labelCount." }
+          $connectionSource = $connectionSource.Replace("Проверить подключение", "Подключение")
+          [System.IO.File]::WriteAllText($connectionWindow, $connectionSource, [System.Text.UTF8Encoding]::new($false))
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
