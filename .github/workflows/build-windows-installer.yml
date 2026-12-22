@@ -80,9 +80,9 @@ jobs:
           $source = [regex]::Replace($source, '(?m)^APP_VERSION\s*=\s*"[^"]+"$', "APP_VERSION = `"$version`"")
           $source = [regex]::Replace($source, '(?m)^GITHUB_OWNER\s*=\s*"[^"]+"$', "GITHUB_OWNER = `"$owner`"")
           $source = [regex]::Replace($source, '(?m)^GITHUB_REPOSITORY\s*=\s*"[^"]+"$', "GITHUB_REPOSITORY = `"$repository`"")
-          if ($source -notmatch [regex]::Escape("APP_VERSION = `"$version`"")) { throw "Could not set APP_VERSION." }
-          if ($source -notmatch [regex]::Escape("GITHUB_OWNER = `"$owner`"")) { throw "Could not set GITHUB_OWNER." }
-          if ($source -notmatch [regex]::Escape("GITHUB_REPOSITORY = `"$repository`"")) { throw "Could not set GITHUB_REPOSITORY." }
+          if (!$source.Contains("APP_VERSION = `"$version`"")) { throw "Could not set APP_VERSION." }
+          if (!$source.Contains("GITHUB_OWNER = `"$owner`"")) { throw "Could not set GITHUB_OWNER." }
+          if (!$source.Contains("GITHUB_REPOSITORY = `"$repository`"")) { throw "Could not set GITHUB_REPOSITORY." }
 
           [System.IO.File]::WriteAllText($versionFile, $source, [System.Text.UTF8Encoding]::new($false))
           "APP_VERSION=$version" >> $env:GITHUB_ENV
