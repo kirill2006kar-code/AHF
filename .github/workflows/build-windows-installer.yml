@@ -46,8 +46,6 @@ jobs:
 
       - name: Configure version and this repository as the update channel
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
           $latestTag = ""
@@ -77,12 +75,12 @@ jobs:
           $versionFile = Join-Path $PWD "ahf-source/version.py"
           $source = [System.IO.File]::ReadAllText($versionFile, [System.Text.Encoding]::UTF8)
 
-          $source = [regex]::Replace($source, '(?m)^APP_VERSION\s*=\s*"[^"]+"\r?, "APP_VERSION = `"$version`"")
-          $source = [regex]::Replace($source, '(?m)^GITHUB_OWNER\s*=\s*"[^"]+"\r?, "GITHUB_OWNER = `"$owner`"")
-          $source = [regex]::Replace($source, '(?m)^GITHUB_REPOSITORY\s*=\s*"[^"]+"\r?, "GITHUB_REPOSITORY = `"$repository`"")
-          if (!$source.Contains("APP_VERSION = `"$version`"")) { throw "Could not set APP_VERSION." }
-          if (!$source.Contains("GITHUB_OWNER = `"$owner`"")) { throw "Could not set GITHUB_OWNER." }
-          if (!$source.Contains("GITHUB_REPOSITORY = `"$repository`"")) { throw "Could not set GITHUB_REPOSITORY." }
+          $source = $source.Replace('APP_VERSION = "1.8.39"', ('APP_VERSION = "' + $version + '"'))
+          $source = $source.Replace('GITHUB_OWNER = "millirun-ctrl"', ('GITHUB_OWNER = "' + $owner + '"'))
+          $source = $source.Replace('GITHUB_REPOSITORY = "AHF-Silumin"', ('GITHUB_REPOSITORY = "' + $repository + '"'))
+          if (!$source.Contains('APP_VERSION = "' + $version + '"')) { throw "Could not set APP_VERSION." }
+          if (!$source.Contains('GITHUB_OWNER = "' + $owner + '"')) { throw "Could not set GITHUB_OWNER." }
+          if (!$source.Contains('GITHUB_REPOSITORY = "' + $repository + '"')) { throw "Could not set GITHUB_REPOSITORY." }
 
           [System.IO.File]::WriteAllText($versionFile, $source, [System.Text.UTF8Encoding]::new($false))
           "APP_VERSION=$version" >> $env:GITHUB_ENV
