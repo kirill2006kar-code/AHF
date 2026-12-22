@@ -8,6 +8,7 @@ on:
       - "AHF-Silumin-RU-EN-localization.patch"
       - ".github/workflows/build-windows-installer.yml"
       - "BUILD_TRIGGER.txt"
+      - "scripts/configure_release.py"
   workflow_dispatch:
 
 permissions:
@@ -44,55 +45,18 @@ jobs:
           $connectionSource = $connectionSource.Replace("Проверить подключение", "Подключение")
           [System.IO.File]::WriteAllText($connectionWindow, $connectionSource, [System.Text.UTF8Encoding]::new($false))
 
-      - name: Configure version and this repository as the update channel
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $latestTag = ""
-          try {
-            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest" -Headers @{ "User-Agent" = "AHF-RU-EN-ReleaseBuilder" }
-            $latestTag = [string]$release.tag_name
-          } catch {
-            # No release exists yet: this is the one-time migration release.
-            $latestTag = ""
-          }
-
-          if ([string]::IsNullOrWhiteSpace($latestTag)) {
-            $version = "1.8.40"
-          } elseif ($latestTag -match '^v?(\d+)\.(\d+)\.(\d+)$') {
-            $major = [int]$Matches[1]
-            $minor = [int]$Matches[2]
-            $patch = [int]$Matches[3] + 1
-            $version = "$major.$minor.$patch"
-          } else {
-            throw "Latest GitHub release tag '$latestTag' is not in MAJOR.MINOR.PATCH format."
-          }
-
-          $parts = $env:GITHUB_REPOSITORY.Split("/")
-          if ($parts.Count -ne 2) { throw "GITHUB_REPOSITORY has an unexpected format." }
-          $owner = $parts[0]
-          $repository = $parts[1]
-          $versionFile = Join-Path $PWD "ahf-source/version.py"
-          $source = [System.IO.File]::ReadAllText($versionFile, [System.Text.Encoding]::UTF8)
-
-          $source = $source.Replace('APP_VERSION = "1.8.39"', ('APP_VERSION = "' + $version + '"'))
-          $source = $source.Replace('GITHUB_OWNER = "millirun-ctrl"', ('GITHUB_OWNER = "' + $owner + '"'))
-          $source = $source.Replace('GITHUB_REPOSITORY = "AHF-Silumin"', ('GITHUB_REPOSITORY = "' + $repository + '"'))
-          if (!$source.Contains('APP_VERSION = "' + $version + '"')) { throw "Could not set APP_VERSION." }
-          if (!$source.Contains('GITHUB_OWNER = "' + $owner + '"')) { throw "Could not set GITHUB_OWNER." }
-          if (!$source.Contains('GITHUB_REPOSITORY = "' + $repository + '"')) { throw "Could not set GITHUB_REPOSITORY." }
-
-          [System.IO.File]::WriteAllText($versionFile, $source, [System.Text.UTF8Encoding]::new($false))
-          "APP_VERSION=$version" >> $env:GITHUB_ENV
-          "RELEASE_TAG=v$version" >> $env:GITHUB_ENV
-          "Configured application $version; update channel $owner/$repository"
-
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: ahf-source/requirements.txt
+
+      - name: Configure release version and update channel
+        shell: pwsh
+        run: |
+          python "$env:GITHUB_WORKSPACE/scripts/configure_release.py" --repo "$env:GITHUB_REPOSITORY" --source "$env:GITHUB_WORKSPACE/ahf-source/version.py" --base-version "1.8.40"
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure application version and update channel." }
 
       - name: Install Python and packaging dependencies
         working-directory: ahf-source
