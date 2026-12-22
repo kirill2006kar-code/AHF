@@ -1,0 +1,1 @@
+Trigger Windows RU-EN installer build. Localization patch is stored in AHF-Silumin-RU-EN-localization.patch.
