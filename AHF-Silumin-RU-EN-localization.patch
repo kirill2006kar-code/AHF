@@ -1,0 +1,338 @@
+--- a/ui/interface_language.py
++++ b/ui/interface_language.py
+@@ -1,7 +1,8 @@
+ """Presentation-only translations. Operational text and combo data are untouched."""
+ from PySide6.QtCore import QObject, QEvent, QSettings
+ import re
+-from PySide6.QtWidgets import (QApplication, QLabel, QPushButton, QCheckBox, QGroupBox, QDialog, QTableWidget, QTreeWidget, QComboBox, QTabWidget, QListWidget, QLineEdit, QPlainTextEdit, QAbstractSpinBox, QAbstractItemView, QWidget, QMessageBox)
++import weakref
++from PySide6.QtWidgets import (QApplication, QLabel, QPushButton, QToolButton, QCheckBox, QGroupBox, QDialog, QTableWidget, QTreeWidget, QComboBox, QTabWidget, QListWidget, QLineEdit, QPlainTextEdit, QAbstractSpinBox, QAbstractItemView, QWidget, QMessageBox, QMenu)
+ 
+ TRANSLATIONS = dict(line.split('|',1) for line in '''ГЛАВНОЕ МЕНЮ|MAIN MENU
+ Состояние|Status
+@@ -1089,6 +1090,9 @@
+         self.settings = QSettings('Sinexcel AHF Control', 'Sinexcel AHF Control')
+         self.language = str(self.settings.value('ui/interface_language', 'ru'))
+         self._template_translations = []
++        self._watched_combo_models = set()
++        self._localizing_combos = set()
++        self._watched_menus = set()
+         for source, target in TRANSLATIONS.items():
+             if '{' not in source or source.count('{') != target.count('{'):
+                 continue
+@@ -1190,11 +1194,105 @@
+         if current != target:
+             setter(target)
+ 
++    def _qt_standard_text(self, original):
++        """Translate Qt-provided standard action/button labels in Russian mode."""
++        return {
++            "Undo": "Отменить",
++            "Redo": "Повторить",
++            "Cut": "Вырезать",
++            "Copy": "Копировать",
++            "Paste": "Вставить",
++            "Delete": "Удалить",
++            "Select All": "Выделить всё",
++            "Open": "Открыть",
++            "Save": "Сохранить",
++            "Save As": "Сохранить как",
++            "Cancel": "Отмена",
++            "Close": "Закрыть",
++            "OK": "ОК",
++            "Yes": "Да",
++            "No": "Нет",
++            "Apply": "Применить",
++            "Reset": "Сбросить",
++            "Help": "Справка",
++        }.get(original, original)
++
++    def _apply_qobject_text(self, obj, getter, setter, suffix, qt_standard=False):
++        current = getter()
++        if current is None:
++            return
++        original_key = f'_interface_{suffix}_source'
++        display_key = f'_interface_{suffix}_display'
++        original = obj.property(original_key)
++        previous = obj.property(display_key)
++        if original is None or current != previous:
++            original = current
++        if self.language == 'en':
++            target = self.translate(original)
++        else:
++            target = self._qt_standard_text(original) if qt_standard else original
++        if obj.property(original_key) != original:
++            obj.setProperty(original_key, original)
++        if obj.property(display_key) != target:
++            obj.setProperty(display_key, target)
++        if current != target:
++            setter(target)
++
++    def _apply_menu_action(self, action):
++        self._apply_qobject_text(action, action.text, action.setText, 'text', qt_standard=True)
++        self._apply_qobject_text(action, action.toolTip, action.setToolTip, 'tooltip', qt_standard=True)
++        self._apply_qobject_text(action, action.statusTip, action.setStatusTip, 'statustip', qt_standard=True)
++        self._apply_qobject_text(action, action.whatsThis, action.setWhatsThis, 'whatsthis', qt_standard=True)
++
++    def _apply_menu(self, menu):
++        self._apply_qobject_text(menu, menu.title, menu.setTitle, 'title', qt_standard=True)
++        for action in menu.actions():
++            self._apply_menu_action(action)
++        menu_id = id(menu)
++        if menu_id not in self._watched_menus:
++            self._watched_menus.add(menu_id)
++            menu_ref = weakref.ref(menu)
++            menu.aboutToShow.connect(lambda ref=menu_ref: self._refresh_menu(ref))
++
++    def _refresh_menu(self, menu_ref):
++        menu = menu_ref()
++        if menu is not None:
++            try:
++                self._apply_menu(menu)
++            except RuntimeError:
++                # The C++ menu may have been deleted while its Python wrapper remains.
++                pass
++
++    def _watch_combo_model(self, widget):
++        model = widget.model()
++        model_id = id(model)
++        if model_id in self._watched_combo_models:
++            return
++        self._watched_combo_models.add(model_id)
++        widget_ref = weakref.ref(widget)
++        model.rowsInserted.connect(lambda *_args, ref=widget_ref: self._refresh_combo(ref))
++        model.modelReset.connect(lambda *_args, ref=widget_ref: self._refresh_combo(ref))
++        model.dataChanged.connect(lambda *_args, ref=widget_ref: self._refresh_combo(ref))
++
++    def _refresh_combo(self, widget_ref):
++        widget = widget_ref()
++        if widget is None or id(widget) in self._localizing_combos:
++            return
++        try:
++            self.apply(widget)
++        except RuntimeError:
++            # Ignore a combo whose Qt object has already been destroyed.
++            pass
++
+     def apply(self, widget):
+         # QApplication's global event filter may also receive QWindow events.
+         # Only QWidget instances expose the text/tooltip API used below.
+         if not isinstance(widget, QWidget):
+             return
++        # Menus own QAction objects, which are not QWidget instances and need
++        # a separate translation path. Refresh again immediately before popup.
++        if isinstance(widget, QMenu):
++            self._apply_menu(widget)
+         # Translate tooltips and help text for every QWidget.
+         self._apply_text_property(widget, widget.toolTip, widget.setToolTip, 'tooltip')
+         self._apply_text_property(widget, widget.statusTip, widget.setStatusTip, 'statustip')
+@@ -1283,6 +1381,11 @@
+             return
+ 
+         if isinstance(widget, QComboBox):
++            self._watch_combo_model(widget)
++            combo_id = id(widget)
++            if combo_id in self._localizing_combos:
++                return
++            self._localizing_combos.add(combo_id)
+             old = widget.blockSignals(True)
+             try:
+                 for index in range(widget.count()):
+@@ -1300,6 +1403,7 @@
+                         widget.setItemText(index, target)
+             finally:
+                 widget.blockSignals(old)
++                self._localizing_combos.discard(combo_id)
+             return
+ 
+         if isinstance(widget, QTabWidget):
+@@ -1351,13 +1455,15 @@
+ 
+         if isinstance(widget, (QLabel, QPushButton, QCheckBox)):
+             getter, setter = widget.text, widget.setText
++            self._apply_text_property(widget, getter, setter, 'text')
++        elif isinstance(widget, QToolButton):
++            self._apply_qobject_text(widget, widget.text, widget.setText, 'text', qt_standard=True)
+         elif isinstance(widget, QGroupBox):
+             getter, setter = widget.title, widget.setTitle
++            self._apply_text_property(widget, getter, setter, 'text')
+         elif isinstance(widget, QDialog):
+             getter, setter = widget.windowTitle, widget.setWindowTitle
+-        else:
+-            return
+-        self._apply_text_property(widget, getter, setter, 'text')
++            self._apply_text_property(widget, getter, setter, 'text')
+ 
+     def eventFilter(self, obj, event):
+         # A global QApplication event filter sees both QWidget and QWindow
+@@ -1365,10 +1471,15 @@
+         if not isinstance(obj, QWidget):
+             return False
+         event_type = event.type()
++        if isinstance(obj, QMenu) and event_type == QEvent.Type.ActionAdded:
++            try:
++                self._apply_menu_action(event.action())
++            except (AttributeError, RuntimeError):
++                pass
+         if event_type == QEvent.Type.Show:
+             self.apply(obj)
+         elif event_type == QEvent.Type.Paint and isinstance(
+-            obj, (QLabel, QPushButton, QCheckBox, QGroupBox, QDialog)
++            obj, (QLabel, QPushButton, QToolButton, QCheckBox, QGroupBox, QDialog)
+         ):
+             # Translate live text widgets before paint. Item views, combo-box
+             # models and custom-drawn canvases are deliberately excluded here:
+@@ -1858,3 +1969,128 @@
+ FRAGMENT_TRANSLATIONS.update({
+     "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
+ })
++
++
++# Additional coverage for dynamic controls, recent dialogs and waveform controls.
++# These entries affect presentation only; item userData and control behavior are preserved.
++TRANSLATIONS.update({
++    "Устройство: Silumin-Vostok\nПротокол: Modbus TCP\nРежим: реальные данные / без симуляции": "Device: Silumin-Vostok\nProtocol: Modbus TCP\nMode: live data / simulation disabled",
++    "Максимальная разница фаз между первыми и следующими 64 отсчётами. При превышении общего фазора напряжений нет.": "Maximum phase difference between the first and next 64 samples. If exceeded, no combined voltage phasor is displayed.",
++    "Допуск углов между тремя последовательными waveform-захватами. До прохождения этого условия результат остаётся экспериментальным.": "Angle tolerance across three consecutive waveform captures. Results remain experimental until this condition is met.",
++    "Массовое включение выбранного MODE. MODE1: только CT=Load; MODE2: только CT=Supply.": "Enable the selected MODE for all selected harmonics. MODE1: CT=Load only; MODE2: CT=Supply only.",
++    "Введите CompRate и нажмите Enter для подтверждения массовой записи.": "Enter CompRate and press Enter to confirm the bulk write.",
++    "Введите процент увеличения от MAX Grid/Load и нажмите Enter для расчёта и подтверждения записи.": "Enter the percentage increase over MAX Grid/Load and press Enter to calculate and confirm the write.",
++    "Enter: записать Phase Angle всем гармоникам выбранного списка с проверкой FC04.": "Enter: write Phase Angle for all harmonics in the selected list and verify with FC04.",
++    "Проверка актуальной схемы ТТ перед записью…": "Checking the current CT configuration before writing…",
++    "Ожидаю ближайший цикл опроса для предварительного чтения CompRate…": "Waiting for the next polling cycle to pre-read CompRate…",
++    "Запуск — галочкой Comp. Rate. CSV: ~/AHF_comp_logs": "Start using the Comp. Rate checkbox. CSV files: ~/AHF_comp_logs",
++    "Автонастройка ожидает завершения записи / Auto tuning waiting for write completion": "Auto tuning is waiting for the write operation to finish",
++    "Автозапись не выполнена: нет подключения к фильтру.": "Automatic write was not performed: the filter is not connected.",
++    "Для массовой записи подключитесь и завершите текущую операцию.": "Connect to the filter and finish the current operation before performing a bulk write.",
++    "Условия изменились; массовая запись отменена.": "Conditions changed; bulk write cancelled.",
++    "Для заполнения от MAX Grid/Load требуется подключение к фильтру.": "A filter connection is required to fill values from MAX Grid/Load.",
++    "Условия изменились; запись от MAX Grid/Load отменена.": "The MAX Grid/Load write was cancelled because conditions changed.",
++    "Нет гармоник для записи.": "There are no harmonics to write.",
++    "Пакетная запись отменена: недопустимый номер гармоники.": "Bulk write cancelled: invalid harmonic number.",
++    "Пакетная запись отменена: Comp. Rate должен быть в диапазоне 0–110%.": "Bulk write cancelled: Comp. Rate must be in the 0–110% range.",
++    "Все значения совпадают; запись не требуется.": "All values match; no write is required.",
++    "Чтение углов и CompRate…": "Reading angles and CompRate…",
++    "Нет свежих данных; запись отменена.": "No fresh data; write cancelled.",
++    "Запись недоступна. Повторите после завершения операции.": "Writing is unavailable. Try again after the operation has finished.",
++    "Подтверждение записи CompRate": "Confirm CompRate write",
++    "Заполнение от MAX Grid/Load": "Fill from MAX Grid/Load",
++    "Восстановить все локальные настройки программы по умолчанию?\nНастройки активного фильтра и экспортированные файлы не изменятся.\nПрограмма закроется. Запустите её повторно.": "Restore all local application settings to their defaults?\nThe active filter settings and exported files will not be changed.\nThe application will close. Start it again afterwards.",
++    "Изменённые файлы проверены и подготовлены. Сейчас программа закроется, заменит только обновлённые файлы и автоматически запустится снова.": "The changed files have been verified and prepared. The application will now close, replace only the updated files, and restart automatically.",
++    "Проверка не запущена: нет связи или выполняется другая операция. Повторите после её завершения.": "The check was not started: there is no connection or another operation is in progress. Try again when it has finished.",
++    "MODE не включён": "MODE was not enabled",
++    "Нет подключения к фильтру. Запись не выполнена.": "The filter is not connected. No write was performed.",
++    "Сначала завершите текущую запись.": "Finish the current write operation first.",
++    "Сохранение фазора": "Save phasor",
++    "Начальное значение вне диапазона": "Initial value is out of range",
++    "Увеличьте время анализа или уменьшите интервал / число измерений.": "Increase the analysis time or reduce the interval / number of measurements.",
++    "Поведение сети непредсказуемо. MODE3 может временно ухудшить показатели сети. Автоматическая проверка не гарантирует безопасность. Продолжить?": "Grid behavior is unpredictable. MODE3 may temporarily worsen power-quality indicators. Automatic checking does not guarantee safety. Continue?",
++    "Нет спектра Grid/Load": "No Grid/Load spectrum",
++    "Диаграмма сохранена:": "Chart saved:",
++    "Изображение графика фазора сохранено:\\n": "Phasor chart image saved:\\n",
++    "Сохранение фазора": "Save phasor",
++    "Ожидание подключения": "Waiting for connection",
++    "Управление фильтром": "Filter control",
++    "Включить фильтр?": "Enable the filter?",
++    "Отключить фильтр?": "Disable the filter?",
++    "CT location читается из настроек фильтра": "CT Location is read from the filter settings",
++    "Сначала успешно прочитайте Histogram.": "Read the Histogram successfully first.",
++    "Отсчёты": "Samples",
++    "Время, мс": "Time, ms",
++    "Градусы": "Degrees",
++    "ОСЦИЛЛОГРАММА ЭЛЕКТРИЧЕСКИХ СИГНАЛОВ": "ELECTRICAL SIGNAL WAVEFORM",
++    "Число Slave:": "Slave count:",
++    "Ось X:": "X axis:",
++    "Ожидание подключения. Выбирайте только каналы, которые нужно читать.": "Waiting for connection. Select only the channels that need to be read.",
++    "Сырые коды UInt8 (0–255), автошкала. Пересчёт в В/А недоступен: формула нормализации не подтверждена.": "Raw UInt8 codes (0–255), auto-scaled. Conversion to V/A is unavailable because the normalization formula has not been confirmed.",
++    "Чтение остановлено · показан последний сохранённый кадр.": "Reading stopped · the last saved frame is displayed.",
++    "Связь потеряна · оставлены последние данные без обновления.": "Connection lost · the latest data is shown without further updates.",
++    "Выберите каналы для начала чтения осциллограмм.": "Select channels to start reading waveforms.",
++    "Частота сети недоступна · шкала рассчитана для 50 Гц.": "Grid frequency is unavailable · the scale is calculated for 50 Hz.",
++    "Осциллограмма устарела · оставлены последние данные без обновления.": "Waveform data is stale · the latest data is shown without further updates.",
++    "Ожидание выбранных каналов в следующем цикле опроса Modbus.": "Waiting for the selected channels in the next Modbus polling cycle.",
++    "Сигналы не выбраны · дополнительные waveform-запросы не выполняются.": "No signals selected · no additional waveform requests are sent.",
++    "Сохраните фазор": "Save phasor",
++    "Сохранить данные фазора": "Save phasor data",
++    "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform response despite non-zero RMS:",
++    "Относительный режим": "Relative mode",
++    "Абсолютный режим": "Absolute mode",
++    "Не удалось сохранить изображение.": "Could not save the image.",
++    "Нет полученных данных для сохранения.": "There is no received data to save.",
++    "Нет актуальных данных для сохранения.": "There is no current data to save.",
++    "Нет захвата для диагностики.": "There is no capture to diagnose.",
++    "Нет захвата для сохранения.": "There is no capture to save.",
++    "CSV не удалось прочитать:": "Could not read CSV:",
++    "Не удалось прочитать осциллограмму:": "Could not read the waveform:",
++    "Не удалось сохранить PNG:": "Could not save PNG:",
++    "Не удалось сохранить CSV:": "Could not save CSV:",
++    "Некорректный или недоступный файл CSV:": "CSV file is invalid or unavailable:",
++    "Связь прервана. Файл не сохранён.": "Connection was lost. The file was not saved.",
++    "Связь потеряна · оставлены последние данные без обновления.": "Connection lost · the latest data is shown without further updates.",
++    "Сначала получите хотя бы одну waveform-выборку.": "Obtain at least one waveform sample first.",
++    "Экспорт осциллограммы": "Export waveform",
++    "Сохранить изображение осциллограммы": "Save waveform image",
++    "Сохранить осциллограмму": "Save waveform",
++    "Открыть осциллограмму CSV": "Open waveform CSV",
++    "Открыть диагностику фазора": "Open phasor diagnostics",
++    "Диагностика фазора": "Phasor diagnostics",
++    "Фазор сети": "Grid phasor",
++    "Пуск": "Start",
++    "Стоп": "Stop",
++    "Время захвата:": "Capture duration:",
++    "Без ограничения": "Unlimited",
++    "Автомасштаб": "Auto scale",
++    "Сбросить вид": "Reset view",
++    "Фазы:": "Phases:",
++    "Сохранить кадр": "Save frame",
++    "Сравнить OFF/ON": "Compare OFF/ON",
++    "Сигнал 1:": "Signal 1:",
++    "Сигнал 2:": "Signal 2:",
++    "Сигнал 3:": "Signal 3:",
++    "Устройство": "Device",
++    "Сеть / нагрузка": "Grid / load",
++})
++
++FRAGMENT_TRANSLATIONS.update({
++    "Нет свежих данных": "No fresh data",
++    "Запись отменена": "Write cancelled",
++    "Запись не подтверждена": "Write not confirmed",
++    "Связь потеряна": "Connection lost",
++    "Ожидание подключения": "Waiting for connection",
++    "Ожидаю ближайший цикл опроса": "Waiting for the next polling cycle",
++    "Подключитесь к фильтру": "Connect to the filter",
++    "Текущая запись": "Current write operation",
++    "Чтение остановлено": "Reading stopped",
++    "Последний сохранённый кадр": "Last saved frame",
++    "Режим: реальные данные / без симуляции": "Mode: live data / simulation disabled",
++    "Проверка актуальной схемы ТТ": "Checking the current CT configuration",
++    "Ожидаю полный набор блоков": "Waiting for the complete set of blocks",
++    "Связь прервана": "Connection interrupted",
++    "Изображение сохранено": "Image saved",
++    "Сохранено параметров": "Parameters saved",
++    "Период чтения выбранных каналов": "Polling interval for selected channels",
++})
+--- a/tests/test_repository_sanity.py
++++ b/tests/test_repository_sanity.py
+@@ -41,12 +41,21 @@
+         source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
+         event_filter = source.split("    def eventFilter", 1)[1].split("    def change", 1)[0]
+         paint_branch = event_filter.split("elif event_type == QEvent.Type.Paint", 1)[1]
+-        self.assertIn("(QLabel, QPushButton, QCheckBox, QGroupBox, QDialog)", paint_branch)
++        self.assertIn("(QLabel, QPushButton, QToolButton, QCheckBox, QGroupBox, QDialog)", paint_branch)
+         self.assertNotIn("QTableWidget", paint_branch)
+         self.assertNotIn("QTreeWidget", paint_branch)
+         self.assertNotIn("QComboBox", paint_branch)
+         self.assertNotIn("QAbstractItemView", paint_branch)
+         self.assertNotIn("parentWidget()", paint_branch)
++
++    def test_localization_covers_popup_menus_and_dynamic_combo_items(self) -> None:
++        source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
++        self.assertIn("def _apply_menu_action", source)
++        self.assertIn("menu.aboutToShow.connect", source)
++        self.assertIn("model.rowsInserted.connect", source)
++        self.assertIn("model.dataChanged.connect", source)
++        self.assertIn("QMenu", source)
++        self.assertIn("QToolButton", source)
+ 
+     def test_translation_model_data_is_written_only_when_changed(self) -> None:
+         source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
