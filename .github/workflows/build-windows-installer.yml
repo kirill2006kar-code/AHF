@@ -58,6 +58,12 @@ jobs:
           python "$env:GITHUB_WORKSPACE/scripts/configure_release.py" --repo "$env:GITHUB_REPOSITORY" --source "$env:GITHUB_WORKSPACE/ahf-source/version.py" --base-version "1.8.40"
           if ($LASTEXITCODE -ne 0) { throw "Could not configure application version and update channel." }
 
+          $installerScript = Join-Path $PWD "ahf-source/installer/AHF-Silumin.iss"
+          $installerSource = [System.IO.File]::ReadAllText($installerScript, [System.Text.Encoding]::UTF8)
+          $installerSource = $installerSource.Replace('#define AppVersion "1.8.39"', ('#define AppVersion "' + $env:APP_VERSION + '"'))
+          if (!$installerSource.Contains('#define AppVersion "' + $env:APP_VERSION + '"')) { throw "Could not synchronize the installer version." }
+          [System.IO.File]::WriteAllText($installerScript, $installerSource, [System.Text.UTF8Encoding]::new($false))
+
       - name: Install Python and packaging dependencies
         working-directory: ahf-source
         shell: pwsh
