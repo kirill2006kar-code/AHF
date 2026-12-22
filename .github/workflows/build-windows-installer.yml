@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - "AHF-Silumin-RU-EN-localization.patch"
       - "scripts/configure_release.py"
       - "BUILD_TRIGGER.txt"
       - "RELEASE_VERSION_OVERRIDE.txt"
