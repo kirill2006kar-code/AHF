@@ -20,13 +20,7 @@
          for source, target in TRANSLATIONS.items():
              if '{' not in source or source.count('{') != target.count('{'):
                  continue
-@@ -1171,1 +1175,4 @@
--        target = self.translate(original) if self.language == 'en' else original
-+        if original == "Проверить подключение":
-+            target = "Connect" if self.language == "en" else "Подключение"
-+        else:
-+            target = self.translate(original) if self.language == 'en' else original
-@@ -1190,11 +1197,105 @@
+@@ -1190,11 +1194,105 @@
          if current != target:
              setter(target)
  
@@ -132,7 +126,7 @@
          # Translate tooltips and help text for every QWidget.
          self._apply_text_property(widget, widget.toolTip, widget.setToolTip, 'tooltip')
          self._apply_text_property(widget, widget.statusTip, widget.setStatusTip, 'statustip')
-@@ -1283,6 +1384,11 @@
+@@ -1283,6 +1381,11 @@
              return
  
          if isinstance(widget, QComboBox):
@@ -144,7 +138,7 @@
              old = widget.blockSignals(True)
              try:
                  for index in range(widget.count()):
-@@ -1300,6 +1406,7 @@
+@@ -1300,6 +1403,7 @@
                          widget.setItemText(index, target)
              finally:
                  widget.blockSignals(old)
@@ -152,7 +146,7 @@
              return
  
          if isinstance(widget, QTabWidget):
-@@ -1351,13 +1458,15 @@
+@@ -1351,13 +1455,15 @@
  
          if isinstance(widget, (QLabel, QPushButton, QCheckBox)):
              getter, setter = widget.text, widget.setText
@@ -171,7 +165,7 @@
  
      def eventFilter(self, obj, event):
          # A global QApplication event filter sees both QWidget and QWindow
-@@ -1365,10 +1474,15 @@
+@@ -1365,10 +1471,15 @@
          if not isinstance(obj, QWidget):
              return False
          event_type = event.type()
@@ -188,7 +182,7 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1972,204 @@
+@@ -1858,3 +1969,205 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
  })
@@ -318,6 +312,7 @@
 +    "Период чтения выбранных каналов": "Polling interval for selected channels",
 +    # Remaining captions visible on the Filter status and Grid phasor pages.
 +    "СОСТОЯНИЕ AHF": "AHF STATUS",
++    "Подключение": "Connect",
 +    "НОМИНАЛЬНЫЙ ТОК": "RATED CURRENT",
 +    "АКТИВНАЯ КОМПЕНСАЦИЯ": "ACTIVE COMPENSATION",
 +    "СОСТОЯНИЕ СВЯЗИ": "CONNECTION STATUS",
