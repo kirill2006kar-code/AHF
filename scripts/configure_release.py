@@ -50,13 +50,19 @@ def main() -> int:
     parser.add_argument("--source", required=True, help="Path to the upstream version.py")
     parser.add_argument("--installer-source", required=True, help="Path to installer/AHF-Silumin.iss")
     parser.add_argument("--base-version", default="1.8.40")
+    parser.add_argument("--version", help="Use this exact version when reissuing an existing release")
     args = parser.parse_args()
 
     owner, separator, repository_name = args.repo.partition("/")
     if not separator or not owner or not repository_name or "/" in repository_name:
         raise ValueError(f"Invalid GitHub repository name: {args.repo!r}")
 
-    version = next_release_version(args.repo, args.base_version)
+    if args.version:
+        if not re.fullmatch(r"\\d+\\.\\d+\\.\\d+", args.version):
+            raise ValueError("Explicit version must use MAJOR.MINOR.PATCH.")
+        version = args.version
+    else:
+        version = next_release_version(args.repo, args.base_version)
     path = Path(args.source)
     source = path.read_text(encoding="utf-8-sig")
     source = replace_assignment(source, "APP_VERSION", version)
