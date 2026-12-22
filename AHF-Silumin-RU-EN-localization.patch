@@ -182,7 +182,7 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,128 @@
+@@ -1858,3 +1969,162 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
  })
@@ -310,6 +310,40 @@
 +    "Изображение сохранено": "Image saved",
 +    "Сохранено параметров": "Parameters saved",
 +    "Период чтения выбранных каналов": "Polling interval for selected channels",
++    # Remaining captions visible on the Filter status and Grid phasor pages.
++    "СОСТОЯНИЕ AHF": "AHF STATUS",
++    "НОМИНАЛЬНЫЙ ТОК": "RATED CURRENT",
++    "АКТИВНАЯ КОМПЕНСАЦИЯ": "ACTIVE COMPENSATION",
++    "СОСТОЯНИЕ СВЯЗИ": "CONNECTION STATUS",
++    "ТОКИ ПО ФАЗАМ": "PHASE CURRENTS",
++    "ФАЗА L1": "PHASE L1",
++    "ФАЗА L2": "PHASE L2",
++    "ФАЗА L3": "PHASE L3",
++    "Фаза L1": "Phase L1",
++    "Фаза L2": "Phase L2",
++    "Фаза L3": "Phase L3",
++    "THDI · СЕТЬ / НАГРУЗКА": "THDI · GRID / LOAD",
++    "Тренд качества электроэнергии": "Power quality trend",
++    "ТРЕНД КАЧЕСТВА ЭЛЕКТРОЭНЕРГИИ": "POWER QUALITY TREND",
++    "ДОПОЛНИТЕЛЬНЫЕ ПАРАМЕТРЫ": "ADDITIONAL PARAMETERS",
++    "ГАРМОНИКИ · GRID THDI": "HARMONICS · GRID THDI",
++    "ТОК НАГРУЗКИ · LOAD I": "LOAD CURRENT · LOAD I",
++    "ТОК КОМПЕНСАЦИИ · COMP. I": "COMPENSATION CURRENT · COMP. I",
++    "ТОК СЕТИ · GRID I": "GRID CURRENT · GRID I",
++    "Напряжение L1": "Voltage L1",
++    "Напряжение L2": "Voltage L2",
++    "Напряжение L3": "Voltage L3",
++    "Ток L1": "Current L1",
++    "Ток L2": "Current L2",
++    "Ток L3": "Current L3",
++    "Компенсация L1": "Compensation L1",
++    "Компенсация L2": "Compensation L2",
++    "Компенсация L3": "Compensation L3",
++    "Угол выборки": "Sample angle",
++    "К L1 группы": "Relative to group L1",
++    "I−U (предв.)": "I−U (preliminary)",
++    "Канал": "Channel",
++    "Статус": "Status",
 +})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
