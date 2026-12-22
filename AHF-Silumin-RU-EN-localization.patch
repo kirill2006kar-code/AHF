@@ -470,7 +470,7 @@
  
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
-@@ -73,3 +73,21 @@
+@@ -73,3 +73,20 @@
          self.assertIn("QApplication", imports)
          self.assertIn("def _tr(text: str)", source)
  
