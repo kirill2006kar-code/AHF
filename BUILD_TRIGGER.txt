@@ -1,1 +1,2 @@
 Trigger full installer release in v1.8.41 style. Include Setup.exe, FullUpdate.zip, Manifest.json, SHA-256 files and version-specific delta patch. Timestamp: 2026-12-22T11:15:00Z
+Build version 1.8.43
