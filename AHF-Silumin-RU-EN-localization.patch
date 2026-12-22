@@ -182,7 +182,7 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,204 @@
+@@ -1858,3 +1969,205 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
  })
@@ -379,6 +379,7 @@
 +    "Нет корректных данных": "No valid data",
 +    "Предварительная оценка I−U. Общая временная привязка токового и напряженческого захватов не подтверждена.": "Preliminary I−U estimate. A common time reference between current and voltage captures has not been confirmed.",
 +    "Фаза относительно начала собственного waveform-буфера; общая опора с напряжением не подтверждена.": "Phase relative to the start of its own waveform buffer; a common reference with voltage has not been confirmed.",
++    "Подключение": "Connect",
 +    "ПАРАМЕТРЫ ОТОБРАЖЕНИЯ": "DISPLAY SETTINGS",
 +    "СРАВНЕНИЕ ТРЁХ ФАЗ · L1 ЖЁЛТЫЙ / L2 ЗЕЛЁНЫЙ / L3 КРАСНЫЙ": "THREE-PHASE COMPARISON · L1 YELLOW / L2 GREEN / L3 RED",
 +    "ТАБЛИЦА ИЗМЕРЕНИЙ": "MEASUREMENT TABLE",
@@ -427,6 +428,12 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
+@@ -4496,1 +4499,1 @@
+-        actions = QHBoxLayout(); self.connect_button = QPushButton("Проверить подключение")
++        actions = QHBoxLayout(); self.connect_button = QPushButton("Подключение")
+@@ -5899,1 +5902,1 @@
+-        self.connect_button.setEnabled(True); self.connect_button.setText("Проверить подключение")
++        self.connect_button.setEnabled(True); self.connect_button.setText("Подключение")
 --- a/ui/phasor_widget.py
 +++ b/ui/phasor_widget.py
 @@ -263,13 +263,16 @@
