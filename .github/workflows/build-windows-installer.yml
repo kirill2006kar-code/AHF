@@ -75,6 +75,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed." }
 
       - name: Install Inno Setup 6
+        if: ${{ env.APP_VERSION == '1.8.40' }}
         shell: pwsh
         run: |
           choco install innosetup --no-progress -y
@@ -105,14 +106,14 @@ jobs:
           python scripts/build_update_packages.py --version "$env:APP_VERSION" --repo "$env:GITHUB_REPOSITORY"
           if ($LASTEXITCODE -ne 0) { throw "Update package generation failed." }
 
-          & "$env:ISCC_PATH" "/DAppVersion=$env:APP_VERSION" "installer\AHF-Silumin.iss"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
-          if (!(Test-Path "dist/AHF-Silumin-Setup.exe")) { throw "Installer output was not created." }
-
-          $checksumTargets = @(
-            "dist/AHF-Silumin-Setup.exe",
-            "dist/AHF-Silumin-FullUpdate.zip"
-          )
+          # Setup.exe is a one-time migration asset. Normal releases are updated in-app.
+          $checksumTargets = @("dist/AHF-Silumin-FullUpdate.zip")
+          if ($env:APP_VERSION -eq "1.8.40") {
+            & "$env:ISCC_PATH" "/DAppVersion=$env:APP_VERSION" "installer\AHF-Silumin.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+            if (!(Test-Path "dist/AHF-Silumin-Setup.exe")) { throw "Installer output was not created." }
+            $checksumTargets += "dist/AHF-Silumin-Setup.exe"
+          }
           $patches = @(Get-ChildItem "dist" -Filter "AHF-Silumin-Patch-from-*.zip" -File)
           foreach ($patchFile in $patches) { $checksumTargets += $patchFile.FullName }
 
@@ -134,12 +135,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = $env:RELEASE_TAG
           $assets = @(
-            "dist/AHF-Silumin-Setup.exe",
-            "dist/AHF-Silumin-Setup.exe.sha256",
             "dist/AHF-Silumin-FullUpdate.zip",
             "dist/AHF-Silumin-FullUpdate.zip.sha256",
             "dist/AHF-Silumin-Manifest.json"
           )
+          if ($env:APP_VERSION -eq "1.8.40") {
+            $assets += "dist/AHF-Silumin-Setup.exe"
+            $assets += "dist/AHF-Silumin-Setup.exe.sha256"
+          }
           $patchFiles = @(Get-ChildItem "dist" -Filter "AHF-Silumin-Patch-from-*.zip" -File)
           foreach ($file in $patchFiles) {
             $assets += $file.FullName
@@ -149,8 +152,9 @@ jobs:
           $notes = @"
           Automated RU/EN build of Silumin-Vostok AHF Control.
 
-          - The first migration release includes the Windows installer and a full update package.
-          - Later releases include a version-specific incremental ZIP patch when a previous manifest is available.
+          - The Windows installer is published only for the one-time migration release (1.8.40).
+          - Normal releases are delivered in-app with a version-specific incremental ZIP patch and SHA-256.
+          - The full ZIP remains a recovery fallback for clients that skipped one or more releases; the updater prefers the exact patch for the installed version.
           - The in-app updater verifies SHA-256 and the installed source version before applying files.
           - The localization patch does not intentionally modify Modbus communications, register mapping or compensation algorithms.
           "@
