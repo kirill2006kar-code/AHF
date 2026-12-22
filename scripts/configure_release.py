@@ -48,6 +48,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True, help="GitHub repository in owner/name form")
     parser.add_argument("--source", required=True, help="Path to the upstream version.py")
+    parser.add_argument("--installer-source", required=True, help="Path to installer/AHF-Silumin.iss")
     parser.add_argument("--base-version", default="1.8.40")
     args = parser.parse_args()
 
@@ -62,6 +63,14 @@ def main() -> int:
     source = replace_assignment(source, "GITHUB_OWNER", owner)
     source = replace_assignment(source, "GITHUB_REPOSITORY", repository_name)
     path.write_text(source, encoding="utf-8", newline="\n")
+
+    installer_path = Path(args.installer_source)
+    installer_source = installer_path.read_text(encoding="utf-8-sig")
+    installer_pattern = re.compile(r'(?m)^\s*#define AppVersion "[^"]+"\s*$')
+    installer_source, installer_count = installer_pattern.subn(f'#define AppVersion "{version}"', installer_source)
+    if installer_count != 1:
+        raise RuntimeError(f"Expected exactly one AppVersion directive in installer, found {installer_count}.")
+    installer_path.write_text(installer_source, encoding="utf-8", newline="\n")
 
     github_env = os.environ.get("GITHUB_ENV")
     if github_env:
