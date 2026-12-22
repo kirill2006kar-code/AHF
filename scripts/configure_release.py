@@ -58,7 +58,8 @@ def main() -> int:
         raise ValueError(f"Invalid GitHub repository name: {args.repo!r}")
 
     if args.version:
-        if not re.fullmatch(r"\\d+\\.\\d+\\.\\d+", args.version):
+        version_parts = args.version.split(".")
+        if len(version_parts) != 3 or any(not part.isdigit() for part in version_parts):
             raise ValueError("Explicit version must use MAJOR.MINOR.PATCH.")
         version = args.version
     else:
