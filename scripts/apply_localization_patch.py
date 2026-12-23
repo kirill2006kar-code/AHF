@@ -129,7 +129,7 @@ def locate_hunk(source_lines: list[str], expected: int, old_lines: list[str], fl
     raise ValueError(f"Patch context is ambiguous near original line {expected + 1}")
 
 
-def apply_file_patch(root: Path, patch: FilePatch) -> tuple[str, int]:
+def render_file_patch(root: Path, patch: FilePatch) -> tuple[Path, str]:
     if patch.old_path != patch.new_path:
         raise ValueError(f"Renames are not supported: {patch.old_path} -> {patch.new_path}")
 
@@ -138,19 +138,15 @@ def apply_file_patch(root: Path, patch: FilePatch) -> tuple[str, int]:
         raise ValueError(f"Unsafe patch path: {patch.old_path}")
 
     target = (root / relative_path).resolve()
-    if not target.is_relative_to(root.resolve()):
-        raise ValueError(f"Patch path escapes source directory: {patch.old_path}")
-    if not target.is_file():
-        raise FileNotFoundError(f"Upstream file does not exist: {patch.old_path}")
+    if not target.is_relative_to(root.resolve()) or not target.is_file():
+        raise FileNotFoundError(f"Upstream file missing or unsafe: {patch.old_path}")
 
     with target.open("r", encoding="utf-8", newline=None) as source_file:
-        source_text = source_file.read()
-    source_lines = source_text.splitlines(keepends=True)
+        source_lines = source_file.read().splitlines(keepends=True)
 
     output: list[str] = []
     cursor = 0
     delta = 0
-
     for hunk in patch.hunks:
         expected_new_start = hunk.old_start + delta
         if hunk.new_start != expected_new_start:
@@ -167,12 +163,7 @@ def apply_file_patch(root: Path, patch: FilePatch) -> tuple[str, int]:
         delta += len(hunk.new_lines) - len(hunk.old_lines)
 
     output.extend(source_lines[cursor:])
-    result = "".join(output)
-
-    with target.open("w", encoding="utf-8", newline="\n") as destination:
-        destination.write(result)
-
-    return patch.old_path, len(patch.hunks)
+    return target, "".join(output)
 
 
 def main() -> int:
@@ -191,16 +182,12 @@ def main() -> int:
         patches = parse_patch(patch_text)
 
         # Validate and prepare every changed file before writing any of them.
-        prepared: list[tuple[Path, str, str, int]] = []
-        for file_patch in patches:
-            relative_path, hunk_count = apply_file_patch_preview(source_root, file_patch)
-            target = (source_root / relative_path).resolve()
-            prepared.append((target, relative_path, file_patch.old_path, hunk_count))
-
-        for target, relative_path, _display_path, _hunk_count in prepared:
-            # Recreate the already validated output from the same patch content.
-            file_patch = next(p for p in patches if p.old_path == relative_path)
-            apply_file_patch(source_root, file_patch)
+        prepared: list[tuple[Path, str]] = [
+            render_file_patch(source_root, file_patch) for file_patch in patches
+        ]
+        for target, result in prepared:
+            with target.open("w", encoding="utf-8", newline="\\n") as destination:
+                destination.write(result)
 
         summary = ", ".join(f"{p.old_path} ({len(p.hunks)} hunks)" for p in patches)
         print(f"Applied presentation patch to {len(patches)} files: {summary}")
@@ -209,38 +196,6 @@ def main() -> int:
         print(f"Could not apply presentation patch: {exc}", file=sys.stderr)
         return 1
 
-
-def apply_file_patch_preview(root: Path, patch: FilePatch) -> tuple[str, str]:
-    if patch.old_path != patch.new_path:
-        raise ValueError(f"Renames are not supported: {patch.old_path} -> {patch.new_path}")
-    relative_path = Path(patch.old_path)
-    if relative_path.is_absolute() or ".." in relative_path.parts:
-        raise ValueError(f"Unsafe patch path: {patch.old_path}")
-    target = (root / relative_path).resolve()
-    if not target.is_relative_to(root.resolve()) or not target.is_file():
-        raise FileNotFoundError(f"Upstream file missing or unsafe: {patch.old_path}")
-
-    with target.open("r", encoding="utf-8", newline=None) as source_file:
-        source_lines = source_file.read().splitlines(keepends=True)
-
-    output: list[str] = []
-    cursor = 0
-    delta = 0
-    for hunk in patch.hunks:
-        expected_new_start = hunk.old_start + delta
-        if hunk.new_start != expected_new_start:
-            raise ValueError(
-                f"Invalid hunk offset in {patch.old_path}: expected {expected_new_start}, "
-                f"found {hunk.new_start}"
-            )
-        expected_position = max(0, hunk.old_start - 1)
-        position = locate_hunk(source_lines, expected_position, hunk.old_lines, cursor)
-        output.extend(source_lines[cursor:position])
-        output.extend(hunk.new_lines)
-        cursor = position + len(hunk.old_lines)
-        delta += len(hunk.new_lines) - len(hunk.old_lines)
-    output.extend(source_lines[cursor:])
-    return patch.old_path, "".join(output)
 
 
 if __name__ == "__main__":
