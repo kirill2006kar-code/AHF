@@ -839,8 +839,8 @@
 +                self._set_version_actions_enabled(True)
                  QMessageBox.information(
 @@ -4771,2 +4927,3 @@
-             self._install_worker = SelfUpdateWorker(
 +            self._pending_update_rollback = bool(result.get("rollback"))
+             self._install_worker = SelfUpdateWorker(
                  result["path"], result["sha256"], result["latest"], self
 @@ -4778,5 +4935,6 @@
          except Exception as exc:
