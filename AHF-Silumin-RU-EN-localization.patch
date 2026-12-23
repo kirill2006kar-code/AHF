@@ -1154,7 +1154,28 @@
  import re
  import sys
  import urllib.request
-@@ -72,8 +73,64 @@
+@@ -32,11 +33,12 @@
+ def request_json(url: str):
+-    request = urllib.request.Request(
+-        url,
+-        headers={
+-            "User-Agent": "Silumin-Vostok-AHF-ReleaseBuilder",
+-            "Accept": "application/vnd.github+json",
+-            "X-GitHub-Api-Version": "2022-11-28",
+-        },
+-    )
++    headers = {
++        "User-Agent": "Silumin-Vostok-AHF-ReleaseBuilder",
++        "Accept": "application/vnd.github+json",
++        "X-GitHub-Api-Version": "2022-11-28",
++    }
++    token = os.environ.get("GH_TOKEN", "").strip()
++    if token:
++        headers["Authorization"] = f"Bearer {token}"
++    request = urllib.request.Request(url, headers=headers)
+     with urllib.request.urlopen(request, timeout=30) as response:
+         return json.loads(response.read().decode("utf-8"))
+@@ -72,8 +74,64 @@
          print(f"Previous installed manifest found: {data.get('version')}")
          return data
      except Exception as exc:
@@ -1219,7 +1240,7 @@
 +
 +
  def collect_files(root: Path) -> list[dict]:
-@@ -190,3 +247,24 @@
+@@ -190,3 +248,24 @@
      else:
          print("No incremental patch created for the first installer migration release.")
 +    if previous:
