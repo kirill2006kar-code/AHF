@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "AHF-Silumin-RU-EN-localization.patch"
+      - ".github/workflows/build-windows-installer.yml"
       - "scripts/configure_release.py"
       - "BUILD_TRIGGER.txt"
       - "RELEASE_VERSION_OVERRIDE.txt"
@@ -34,15 +35,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not clone the upstream AHF-Silumin source." }
 
           $patchPath = "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
-          # Git for Windows may check out individual upstream files with CRLF endings.
-          # Ignore whitespace differences only while matching patch context; inserted code is unchanged.
-          git -C ahf-source -c core.whitespace=cr-at-eol apply --check --ignore-whitespace $patchPath
+          # These two upstream Python files are checked out with CRLF on Windows,
+          # while the maintained patch uses the repository's LF line endings.
+          foreach ($relativePath in @("services/github_updater.py", "ui/connection_window.py")) {
+            $targetPath = Join-Path $PWD "ahf-source/$relativePath"
+            $sourceText = [System.IO.File]::ReadAllText($targetPath, [System.Text.Encoding]::UTF8)
+            $sourceText = $sourceText.Replace("`r`n", "`n").Replace("`r", "`n")
+            [System.IO.File]::WriteAllText($targetPath, $sourceText, [System.Text.UTF8Encoding]::new($false))
+          }
+
+          git -C ahf-source apply --check $patchPath
           if ($LASTEXITCODE -ne 0) {
             git -C ahf-source rev-parse HEAD
             git -C ahf-source ls-files --eol services/github_updater.py ui/connection_window.py
             throw "Localization patch does not apply cleanly to the upstream source."
           }
-          git -C ahf-source -c core.whitespace=cr-at-eol apply --ignore-whitespace $patchPath
+          git -C ahf-source apply $patchPath
           if ($LASTEXITCODE -ne 0) { throw "Could not apply the localization patch." }
 
           # Change only the visible idle button caption; keep its click handler unchanged.
