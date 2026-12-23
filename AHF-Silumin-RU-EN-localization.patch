@@ -391,8 +391,184 @@
 +    "АКТИВНЫЕ АВАРИИ": "ACTIVE FAULTS",
 +    "ИСТОРИЯ ИЗМЕНЕНИЙ ЗА ТЕКУЩИЙ ЗАПУСК": "CHANGE HISTORY FOR THIS SESSION",
 +})
+--- a/services/github_updater.py
++++ b/services/github_updater.py
+@@ -116,5 +116,57 @@
+     return str(exc)
+ 
+ 
+ class GithubReleaseWorker(QThread):
++def filter_releases_by_direction(releases: list[dict], current_version: str, rollback: bool = False) -> list[dict]:
++    """Return stable semantic versions newer than, or older than, the installed version."""
++    current = _version_tuple(current_version)
++    eligible = []
++    for release in releases:
++        if release.get("draft") or release.get("prerelease"):
++            continue
++        tag = str(release.get("tag_name", "")).strip()
++        version = tag.lstrip("vV")
++        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
++            continue
++        candidate = _version_tuple(version)
++        if (rollback and candidate < current) or (not rollback and candidate > current):
++            eligible.append(release)
++    return sorted(
++        eligible,
++        key=lambda item: _version_tuple(str(item.get("tag_name", "")).strip().lstrip("vV")),
++        reverse=True,
++    )
++
++
++class GithubReleaseListWorker(QThread):
++    """Fetch published GitHub releases for the version picker."""
++
++    succeeded = Signal(object)
++    failed = Signal(str)
++
++    def run(self):
++        try:
++            releases = []
++            for page in range(1, 11):
++                with _request(f"{_API}/releases?per_page=100&page={page}") as response:
++                    batch = json.loads(response.read().decode("utf-8"))
++                if not isinstance(batch, list):
++                    raise RuntimeError("GitHub вернул неверный список релизов.")
++                if not batch:
++                    break
++                releases.extend(batch)
++                if len(batch) < 100:
++                    break
++            self.succeeded.emit(releases)
++        except urllib.error.HTTPError as exc:
++            if exc.code == 403:
++                self.failed.emit("GitHub временно ограничил запросы. Повторите попытку позже.")
++            else:
++                self.failed.emit(f"GitHub вернул HTTP {exc.code}.")
++        except urllib.error.URLError as exc:
++            self.failed.emit(_network_error_message(exc))
++        except Exception as exc:
++            self.failed.emit(str(exc))
++
++
+ class GithubReleaseWorker(QThread):
+@@ -202,10 +202,12 @@
+ class GithubReleaseWorker(QThread):
+     progress = Signal(str)
+     download_progress = Signal(int, int)
+     succeeded = Signal(object)
+     failed = Signal(str)
+-    def __init__(self, current_version: str, parent=None):
+-        super().__init__(parent)
+-        self.current_version = current_version
++    def __init__(self, current_version: str, parent=None, target_release: dict | None = None, allow_downgrade: bool = False):
++        super().__init__(parent)
++        self.current_version = current_version
++        self.target_release = target_release
++        self.allow_downgrade = bool(allow_downgrade)
+ 
+     def run(self):
+@@ -209,7 +209,10 @@
+     def run(self):
+         try:
+             self.download_progress.emit(-1, 0)
+             self.progress.emit("Проверка публичных GitHub Releases…")
+-            with _request(f"{_API}/releases/latest") as response:
+-                release = json.loads(response.read().decode("utf-8"))
++            if self.target_release is None:
++                with _request(f"{_API}/releases/latest") as response:
++                    release = json.loads(response.read().decode("utf-8"))
++            else:
++                release = self.target_release
+             tag = str(release.get("tag_name", "")).strip()
+@@ -215,4 +215,4 @@
+             if not latest_version:
+                 raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
+-            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
++            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
+                 self.succeeded.emit({
+@@ -231,23 +231,38 @@
+             local_version = None
+ 
+-            if not installed:
+-                asset = next((x for x in assets if x.get("name") == _SETUP_ASSET), None)
+-                if asset is None:
+-                    raise RuntimeError("В релизе нет установщика AHF-Silumin-Setup.exe.")
+-                kind = "installer"
+-                self.progress.emit(f"Подготовка установщика версии {latest_version}…")
+-            else:
+-                local_manifest = json.loads(local_manifest_path.read_text(encoding="utf-8"))
+-                local_version = str(local_manifest.get("version", self.current_version))
+-                patch_name = f"AHF-Silumin-Patch-from-{local_version}.zip"
+-                asset = next((x for x in assets if x.get("name") == patch_name), None)
+-                kind = "patch" if asset else "full"
+-                if asset is None:
+-                    asset = next((x for x in assets if x.get("name") == _FULL_UPDATE_ASSET), None)
+-                if asset is None:
+-                    raise RuntimeError("В релизе отсутствует ZIP-пакет обновления.")
+-                self.progress.emit(
+-                    f"Подготовка {'инкрементального' if kind == 'patch' else 'полного'} пакета {latest_version}…"
+-                )
++            if not installed:
++                if self.allow_downgrade:
++                    raise RuntimeError("Откат доступен только для установленной EXE-версии программы.")
++                asset = next((x for x in assets if x.get("name") == _SETUP_ASSET), None)
++                if asset is None:
++                    raise RuntimeError("В релизе нет установщика AHF-Silumin-Setup.exe.")
++                kind = "installer"
++                self.progress.emit(f"Подготовка установщика версии {latest_version}…")
++            else:
++                local_manifest = json.loads(local_manifest_path.read_text(encoding="utf-8"))
++                local_version = str(local_manifest.get("version", self.current_version))
++                if self.target_release is not None:
++                    target_order = _version_tuple(latest_version)
++                    local_order = _version_tuple(local_version)
++                    if target_order == local_order:
++                        raise RuntimeError("Выбранная версия уже установлена.")
++                    if self.allow_downgrade and target_order > local_order:
++                        raise RuntimeError("Для отката выбрана версия новее установленной.")
++                    if not self.allow_downgrade and target_order < local_order:
++                        raise RuntimeError("Для обновления выбрана версия старее установленной. Используйте кнопку отката.")
++                if self.allow_downgrade:
++                    kind = "full"
++                    asset = next((x for x in assets if x.get("name") == _FULL_UPDATE_ASSET), None)
++                else:
++                    patch_name = f"AHF-Silumin-Patch-from-{local_version}.zip"
++                    asset = next((x for x in assets if x.get("name") == patch_name), None)
++                    kind = "patch" if asset else "full"
++                    if asset is None:
++                        asset = next((x for x in assets if x.get("name") == _FULL_UPDATE_ASSET), None)
++                if asset is None:
++                    raise RuntimeError("В релизе отсутствует ZIP-пакет обновления.")
++                self.progress.emit(
++                    f"Подготовка {'инкрементального' if kind == 'patch' else 'полного'} пакета {latest_version}…"
++                )
+ 
+             asset_name = Path(str(asset["name"])).name
+@@ -283,3 +283,4 @@
+                 "path": str(downloaded), "sha256": actual_hash,
+                 "url": release.get("html_url", ""), "notes": release.get("body", ""),
++                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
+             })
+@@ -2140,4 +2140,13 @@
+ # Diagnostic status shown when a register block is valid but contains no waveform variation.
+ FRAGMENT_TRANSLATIONS.update({
+     "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
+ })
++
++FRAGMENT_TRANSLATIONS.update({
++    "Выбрать версию": "Select version",
++    "Откат версии": "Roll back",
++    "Загрузка списка версий GitHub…": "Loading GitHub release list…",
++    "Подготовка выбранной версии": "Preparing selected version",
++    "Полный пакет выбранной старой версии проверен и подготовлен.": "The full package for the selected previous version has been verified and prepared.",
++    "Сейчас программа закроется, выполнит откат и автоматически запустится снова.": "The application will now close, roll back, and restart automatically.",
++})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
+@@ -8,2 +8,3 @@
+ from ui.interface_language import TRANSLATIONS
++from services.github_updater import filter_releases_by_direction
+ from version import APP_VERSION
 @@ -41,12 +41,21 @@
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
          event_filter = source.split("    def eventFilter", 1)[1].split("    def change", 1)[0]
@@ -417,8 +593,33 @@
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
 
+@@ -1,2 +1,16 @@
++    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
++        releases = [
++            {"tag_name": "v1.8.46"},
++            {"tag_name": "v1.8.45"},
++            {"tag_name": "v1.8.44"},
++            {"tag_name": "v1.8.43"},
++            {"tag_name": "v1.8.42", "prerelease": True},
++            {"tag_name": "v1.8.41", "draft": True},
++        ]
++        newer = filter_releases_by_direction(releases, "1.8.44", rollback=False)
++        older = filter_releases_by_direction(releases, "1.8.44", rollback=True)
++        self.assertEqual(["v1.8.46", "v1.8.45"], [item["tag_name"] for item in newer])
++        self.assertEqual(["v1.8.43"], [item["tag_name"] for item in older])
++
+ if __name__ == "__main__":
+     unittest.main()
 --- a/ui/connection_window.py
 +++ b/ui/connection_window.py
+@@ -32,3 +32,6 @@
+ from services.github_updater import GithubReleaseWorker, SelfUpdateWorker, clear_saved_token, launch_installer
+-from services.github_updater import GithubReleaseWorker, SelfUpdateWorker, clear_saved_token, launch_installer
++from services.github_updater import (
++    GithubReleaseListWorker, GithubReleaseWorker, SelfUpdateWorker,
++    clear_saved_token, filter_releases_by_direction, launch_installer,
++)
+ from version import APP_VERSION
 @@ -387,8 +387,11 @@
      def _fit_font(self) -> None:
          if not hasattr(self, "_max_px"):
@@ -431,8 +632,144 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4709,7 +4709,16 @@
+@@ -4518,4 +4518,11 @@
+         self.update_status = label(f"Версия {APP_VERSION}")
+         maintenance_row.addWidget(self.update_status, 1)
+-        maintenance_row.addStretch(1)
++        self.select_version_button = QPushButton("Выбрать версию")
++        self.select_version_button.setMinimumWidth(132)
++        self.select_version_button.clicked.connect(lambda: self._show_release_selector(False))
++        maintenance_row.addWidget(self.select_version_button)
++        self.rollback_version_button = QPushButton("Откат версии")
++        self.rollback_version_button.setMinimumWidth(116)
++        self.rollback_version_button.clicked.connect(lambda: self._show_release_selector(True))
++        maintenance_row.addWidget(self.rollback_version_button)
+         col.addLayout(maintenance_row)
+@@ -4655,7 +4655,9 @@
+     def _program_update(self):
+         if getattr(self, "_updater_thread", None) is not None and self._updater_thread.isRunning():
+             return
+         if getattr(self, "_install_worker", None) is not None and self._install_worker.isRunning():
+             return
++        if getattr(self, "_release_list_worker", None) is not None and self._release_list_worker.isRunning():
++            return
+         clear_saved_token()
+         self.update_button.setEnabled(False)
+@@ -4663,2 +4663,3 @@
+         self.update_button.setEnabled(False)
++        self._set_version_actions_enabled(False)
+         self.update_progress.setVisible(True)
+@@ -4675,4 +4675,100 @@
+         self._updater_thread.start()
+ 
++    def _set_version_actions_enabled(self, enabled: bool):
++        self.select_version_button.setEnabled(enabled)
++        self.rollback_version_button.setEnabled(enabled)
++
++    def _show_release_selector(self, rollback: bool = False):
++        for name in ("_updater_thread", "_install_worker", "_release_list_worker"):
++            worker = getattr(self, name, None)
++            if worker is not None and worker.isRunning():
++                return
++        self.update_button.setEnabled(False)
++        self._set_version_actions_enabled(False)
++        self.update_progress.setVisible(True)
++        self.update_progress.setRange(0, 0)
++        self.update_progress.setFormat("GitHub…")
++        self.update_status.setText("Загрузка списка версий GitHub…")
++        self._release_list_worker = GithubReleaseListWorker(self)
++        self._release_list_worker.failed.connect(self._github_update_failed)
++        self._release_list_worker.succeeded.connect(
++            lambda releases: self._release_list_ready(releases, rollback)
++        )
++        self._release_list_worker.start()
++
++    def _release_list_ready(self, releases, rollback: bool):
++        self.update_progress.setVisible(False)
++        available = filter_releases_by_direction(releases, APP_VERSION, rollback=rollback)
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        is_en = getattr(language_manager, "language", "ru") == "en"
++        if not available:
++            title = ("Roll back application version" if rollback else "Select application version") if is_en else ("Откат версии программы" if rollback else "Выбор версии программы")
++            message = ("No older versions are available." if rollback else "No newer versions are available.") if is_en else ("Нет доступных более старых версий." if rollback else "Нет доступных более новых версий.")
++            self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
++            QMessageBox.information(self, title, message)
++            return
++
++        labels = []
++        by_label = {}
++        for release in available:
++            version = str(release.get("tag_name", "")).strip().lstrip("vV")
++            published = str(release.get("published_at", ""))[:10]
++            item_label = f"{version}  ·  {published}" if published else version
++            labels.append(item_label)
++            by_label[item_label] = release
++
++        title = ("Roll back application version" if rollback else "Select application version") if is_en else ("Откат версии программы" if rollback else "Выбор версии программы")
++        prompt = ("Choose a version to roll back to:" if rollback else "Choose a version to install:") if is_en else ("Выберите версию для отката:" if rollback else "Выберите версию для установки:")
++        selected, accepted = QInputDialog.getItem(self, title, prompt, labels, 0, False)
++        if not accepted or selected not in by_label:
++            self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
++            return
++
++        release = by_label[selected]
++        target = str(release.get("tag_name", "")).strip().lstrip("vV")
++        current = APP_VERSION
++        if is_en:
++            confirmation = (
++                f"Roll back from version {current} to {target}? The full package will be downloaded."
++                if rollback else f"Install version {target} instead of current version {current}?"
++            )
++            confirm_title = "Confirm version rollback" if rollback else "Confirm version installation"
++        else:
++            confirmation = (
++                f"Откатить программу с версии {current} на {target}? Будет загружен полный пакет."
++                if rollback else f"Установить версию {target} вместо текущей {current}?"
++            )
++            confirm_title = "Подтверждение отката версии" if rollback else "Подтверждение установки версии"
++        answer = QMessageBox.question(
++            self, confirm_title, confirmation,
++            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
++            QMessageBox.StandardButton.No,
++        )
++        if answer != QMessageBox.StandardButton.Yes:
++            self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
++            return
++        self._start_selected_release(release, rollback)
++
++    def _start_selected_release(self, release: dict, rollback: bool):
++        target = str(release.get("tag_name", "")).strip().lstrip("vV")
++        self._pending_update_rollback = rollback
++        self._pending_update_target = target
++        self.update_button.setEnabled(False)
++        self._set_version_actions_enabled(False)
++        self.update_progress.setVisible(True)
++        self.update_progress.setRange(0, 0)
++        self.update_progress.setFormat("Проверка GitHub…")
++        self.update_status.setText(f"Подготовка выбранной версии {target}…")
++        self._updater_thread = GithubReleaseWorker(
++            APP_VERSION, self, target_release=release, allow_downgrade=rollback
++        )
++        self._updater_thread.progress.connect(self.update_status.setText)
++        self._updater_thread.download_progress.connect(self._github_download_progress)
++        self._updater_thread.failed.connect(self._github_update_failed)
++        self._updater_thread.succeeded.connect(self._github_update_result)
++        self._updater_thread.start()
+ 
+     def _github_download_progress(self, downloaded: int, total: int):
+@@ -4700,5 +4700,6 @@
+     def _github_update_failed(self, message):
+         self.update_status.setText("Не удалось выполнить обновление")
+         self.update_progress.setVisible(False)
+         self.update_button.setEnabled(True)
++        self._set_version_actions_enabled(True)
+         QMessageBox.warning(self, "Обновление программы", message)
+@@ -4709,7 +4709,17 @@
              self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
 -            QMessageBox.information(
 -                self, "Обновление программы",
 -                f"Обновлений нет.\nТекущая версия: {result.get('current', APP_VERSION)}"
@@ -453,6 +790,100 @@
 +                )
 +            QMessageBox.information(self, "Обновление программы", message)
              return
+@@ -4735,9 +4735,39 @@
+         else:
+-            title = "Доступно обновление"
+-            message = (
+-                f"Доступна новая версия {result['latest']} (установлена {APP_VERSION}).\n\n"
+-                f"Пакет: {result.get('name', 'ZIP update')}\n"
+-                f"Размер: {size_mb:.2f} МБ\nSHA-256 проверен.\n\n"
+-                "Скачать и применить обновление сейчас?"
+-            )
++        elif result.get("rollback"):
++            language_manager = getattr(QApplication.instance(), "interface_language", None)
++            is_en = getattr(language_manager, "language", "ru") == "en"
++            title = "Confirm version rollback" if is_en else "Подтверждение отката версии"
++            message = (
++                f"Roll back from version {result['current']} to {result['latest']}?\n\n"
++                f"Package: {result.get('name', 'AHF-Silumin-FullUpdate.zip')}\n"
++                f"Size: {size_mb:.2f} MB\nSHA-256 verified.\n\n"
++                "The full package will replace the installed version. Apply rollback now?"
++                if is_en else
++                f"Откатить программу с версии {result['current']} на {result['latest']}?\n\n"
++                f"Пакет: {result.get('name', 'AHF-Silumin-FullUpdate.zip')}\n"
++                f"Размер: {size_mb:.2f} МБ\nSHA-256 проверен.\n\n"
++                "Будет установлен полный пакет выбранной версии. Выполнить откат?"
++            )
++        elif result.get("manual_selection"):
++            language_manager = getattr(QApplication.instance(), "interface_language", None)
++            is_en = getattr(language_manager, "language", "ru") == "en"
++            title = "Confirm version installation" if is_en else "Подтверждение установки версии"
++            message = (
++                f"Install selected version {result['latest']} (currently installed: {APP_VERSION})?\n\n"
++                f"Package: {result.get('name', 'AHF update ZIP')}\n"
++                f"Size: {size_mb:.2f} MB\nSHA-256 verified.\n\n"
++                "Apply this version now?" if is_en else
++                f"Установить выбранную версию {result['latest']} (сейчас установлена {APP_VERSION})?\n\n"
++                f"Пакет: {result.get('name', 'ZIP обновления AHF')}\n"
++                f"Размер: {size_mb:.2f} МБ\nSHA-256 проверен.\n\n"
++                "Применить эту версию сейчас?"
++            )
++        else:
++            title = "Доступно обновление"
++            message = (
++                f"Доступна новая версия {result['latest']} (установлена {APP_VERSION}).\n\n"
++                f"Пакет: {result.get('name', 'ZIP update')}\n"
++                f"Размер: {size_mb:.2f} МБ\nSHA-256 проверен.\n\n"
++                "Скачать и применить обновление сейчас?"
++            )
+         answer = QMessageBox.question(
+@@ -4760,4 +4760,5 @@
+         if answer != QMessageBox.StandardButton.Yes:
+             self.update_status.setText("Обновление загружено и проверено; установка отложена")
+             self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
+             return
+@@ -4780,3 +4780,4 @@
+                 self.update_status.setText("Пакет обновления скачан и проверен")
+                 self.update_button.setEnabled(True)
++                self._set_version_actions_enabled(True)
+                 QMessageBox.information(
+@@ -4810,2 +4810,3 @@
+             self._install_worker = SelfUpdateWorker(
++            self._pending_update_rollback = bool(result.get("rollback"))
+                 result["path"], result["sha256"], result["latest"], self
+@@ -4825,5 +4825,6 @@
+         except Exception as exc:
+             self.update_status.setText("Ошибка установки обновления")
+             self.update_progress.setVisible(False)
+             self.update_button.setEnabled(True)
++            self._set_version_actions_enabled(True)
+             QMessageBox.critical(self, "Установка обновления", str(exc))
+@@ -4860,8 +4860,16 @@
+-    def _self_update_prepared(self):
+-        QMessageBox.information(
+-            self,
+-            "Установка обновления",
+-            "Изменённые файлы проверены и подготовлены. Сейчас программа закроется, "
+-            "заменит только обновлённые файлы и автоматически запустится снова."
+-        )
+-        QApplication.quit()
++    def _self_update_prepared(self):
++        if getattr(self, "_pending_update_rollback", False):
++            message = (
++                "Полный пакет выбранной старой версии проверен и подготовлен. Сейчас программа закроется, "
++                "выполнит откат и автоматически запустится снова."
++            )
++        else:
++            message = (
++                "Изменённые файлы проверены и подготовлены. Сейчас программа закроется, "
++                "заменит только обновлённые файлы и автоматически запустится снова."
++            )
++        language_manager = getattr(QApplication.instance(), "interface_language", None)
++        if language_manager is not None:
++            message = language_manager.translate(message)
++        QMessageBox.information(self, "Установка обновления", message)
++        QApplication.quit()
 --- a/ui/phasor_widget.py
 +++ b/ui/phasor_widget.py
 @@ -263,13 +263,16 @@
