@@ -393,7 +393,7 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -116,4 +116,56 @@
+@@ -141,4 +141,56 @@
      return str(exc)
  
  
@@ -450,7 +450,7 @@
 +
 +
  class GithubReleaseWorker(QThread):
-@@ -144,11 +144,13 @@
+@@ -144,11 +196,13 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
@@ -467,7 +467,7 @@
 +        self.allow_downgrade = bool(allow_downgrade)
  
      def run(self):
-@@ -154,7 +154,10 @@
+@@ -154,7 +208,10 @@
      def run(self):
          try:
              self.download_progress.emit(-1, 0)
@@ -480,13 +480,13 @@
 +            else:
 +                release = self.target_release
              tag = str(release.get("tag_name", "")).strip()
-@@ -162,4 +162,4 @@
+@@ -162,4 +219,4 @@
              if not latest_version:
                  raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
 -            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
 +            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
                  self.succeeded.emit({
-@@ -175,23 +175,38 @@
+@@ -175,23 +232,38 @@
              local_version = None
  
 -            if not installed:
@@ -544,7 +544,7 @@
 +                )
  
              asset_name = Path(str(asset["name"])).name
-@@ -222,3 +222,4 @@
+@@ -222,3 +294,4 @@
                  "path": str(downloaded), "sha256": actual_hash,
                  "url": release.get("html_url", ""), "notes": release.get("body", ""),
 +                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
@@ -594,7 +594,7 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -91,4 +91,18 @@
+@@ -91,4 +92,18 @@
  
  
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
@@ -622,7 +622,7 @@
 +    clear_saved_token, filter_releases_by_direction, launch_installer,
 +)
  from version import APP_VERSION
-@@ -387,8 +387,11 @@
+@@ -387,8 +390,11 @@
      def _fit_font(self) -> None:
          if not hasattr(self, "_max_px"):
              return
@@ -634,7 +634,7 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4519,5 +4519,12 @@
+@@ -4519,5 +4525,12 @@
          self.update_status = label(f"Версия {APP_VERSION}")
          maintenance_row.addWidget(self.update_status, 1)
 -        maintenance_row.addStretch(1)
@@ -648,7 +648,7 @@
 +        maintenance_row.addWidget(self.rollback_version_button)
          col.addLayout(interval_row)
          col.addLayout(maintenance_row)
-@@ -4655,7 +4655,9 @@
+@@ -4655,7 +4668,9 @@
      def _program_update(self):
          if getattr(self, "_updater_thread", None) is not None and self._updater_thread.isRunning():
              return
@@ -658,11 +658,11 @@
 +            return
          clear_saved_token()
          self.update_button.setEnabled(False)
-@@ -4662,2 +4662,3 @@
+@@ -4662,2 +4677,3 @@
          self.update_button.setEnabled(False)
 +        self._set_version_actions_enabled(False)
          self.update_progress.setVisible(True)
-@@ -4675,4 +4675,100 @@
+@@ -4675,4 +4691,100 @@
          self._updater_thread.start()
  
 +    def _set_version_actions_enabled(self, enabled: bool):
@@ -763,14 +763,14 @@
 +        self._updater_thread.start()
  
      def _github_download_progress(self, downloaded: int, total: int):
-@@ -4700,5 +4700,6 @@
+@@ -4700,5 +4812,6 @@
      def _github_update_failed(self, message):
          self.update_status.setText("Не удалось выполнить обновление")
          self.update_progress.setVisible(False)
          self.update_button.setEnabled(True)
 +        self._set_version_actions_enabled(True)
          QMessageBox.warning(self, "Обновление программы", message)
-@@ -4709,7 +4709,17 @@
+@@ -4709,7 +4822,17 @@
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
 -            QMessageBox.information(
@@ -793,7 +793,7 @@
 +                )
 +            QMessageBox.information(self, "Обновление программы", message)
              return
-@@ -4735,9 +4735,39 @@
+@@ -4735,9 +4858,39 @@
          else:
 -            title = "Доступно обновление"
 -            message = (
@@ -840,29 +840,29 @@
 +                "Скачать и применить обновление сейчас?"
 +            )
          answer = QMessageBox.question(
-@@ -4760,4 +4760,5 @@
+@@ -4760,4 +4883,5 @@
          if answer != QMessageBox.StandardButton.Yes:
              self.update_status.setText("Обновление загружено и проверено; установка отложена")
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              return
-@@ -4780,3 +4780,4 @@
+@@ -4780,3 +4904,4 @@
                  self.update_status.setText("Пакет обновления скачан и проверен")
                  self.update_button.setEnabled(True)
 +                self._set_version_actions_enabled(True)
                  QMessageBox.information(
-@@ -4810,2 +4810,3 @@
+@@ -4810,2 +4935,3 @@
              self._install_worker = SelfUpdateWorker(
 +            self._pending_update_rollback = bool(result.get("rollback"))
                  result["path"], result["sha256"], result["latest"], self
-@@ -4825,5 +4825,6 @@
+@@ -4825,5 +4951,6 @@
          except Exception as exc:
              self.update_status.setText("Ошибка установки обновления")
              self.update_progress.setVisible(False)
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              QMessageBox.critical(self, "Установка обновления", str(exc))
-@@ -4860,8 +4860,16 @@
+@@ -4860,8 +4987,16 @@
 -    def _self_update_prepared(self):
 -        QMessageBox.information(
 -            self,
