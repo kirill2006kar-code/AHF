@@ -393,7 +393,7 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -141,4 +141,56 @@
+@@ -141,3 +141,55 @@
      return str(exc)
  
  
@@ -449,7 +449,6 @@
 +            self.failed.emit(str(exc))
 +
 +
- class GithubReleaseWorker(QThread):
 @@ -144,11 +196,13 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
@@ -648,7 +647,7 @@
 +        maintenance_row.addWidget(self.rollback_version_button)
          col.addLayout(interval_row)
          col.addLayout(maintenance_row)
-@@ -4655,7 +4668,9 @@
+@@ -4655,7 +4668,10 @@
      def _program_update(self):
          if getattr(self, "_updater_thread", None) is not None and self._updater_thread.isRunning():
              return
@@ -658,10 +657,7 @@
 +            return
          clear_saved_token()
          self.update_button.setEnabled(False)
-@@ -4662,2 +4677,3 @@
-         self.update_button.setEnabled(False)
 +        self._set_version_actions_enabled(False)
-         self.update_progress.setVisible(True)
 @@ -4675,4 +4691,100 @@
          self._updater_thread.start()
  
