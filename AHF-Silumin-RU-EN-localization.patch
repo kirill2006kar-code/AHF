@@ -450,12 +450,13 @@
 +
 +
  class GithubReleaseWorker(QThread):
-@@ -144,10 +144,12 @@
+@@ -144,11 +144,13 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
      succeeded = Signal(object)
      failed = Signal(str)
+ 
 -    def __init__(self, current_version: str, parent=None):
 -        super().__init__(parent)
 -        self.current_version = current_version
@@ -657,7 +658,7 @@
 +            return
          clear_saved_token()
          self.update_button.setEnabled(False)
-@@ -4663,2 +4663,3 @@
+@@ -4662,2 +4662,3 @@
          self.update_button.setEnabled(False)
 +        self._set_version_actions_enabled(False)
          self.update_progress.setVisible(True)
