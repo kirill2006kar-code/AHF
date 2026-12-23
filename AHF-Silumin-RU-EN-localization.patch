@@ -1143,3 +1143,104 @@
 +        if language_manager is not None:
 +            language_manager.apply(self.table)
  
+
+--- a/scripts/build_update_packages.py
++++ b/scripts/build_update_packages.py
+@@ -4,6 +4,7 @@
+ import argparse
+ import hashlib
+ import json
++import os
+ import re
+ import sys
+ import urllib.request
+@@ -72,8 +73,64 @@
+         print(f"Previous installed manifest found: {data.get('version')}")
+         return data
+     except Exception as exc:
+         print(f"Could not load previous manifest ({exc}); creating a full migration package only.")
+         return None
+ 
+ 
++def previous_manifests(repo: str, new_version: str, excluded_versions=(), limit: int = 20) -> list[dict]:
++    """Load recent older release manifests so each release can carry direct delta bases."""
++    try:
++        releases = []
++        for page in range(1, 11):
++            batch = request_json(f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}")
++            if not isinstance(batch, list):
++                raise ValueError("GitHub returned an invalid release list.")
++            if not batch:
++                break
++            releases.extend(batch)
++            if len(batch) < 100:
++                break
++
++        excluded = {str(value) for value in excluded_versions if value}
++        target_order = version_tuple(new_version)
++        candidates = []
++        for release in releases:
++            if release.get("draft") or release.get("prerelease"):
++                continue
++            version = str(release.get("tag_name", "")).strip().lstrip("vV")
++            if not re.fullmatch(r"\d+\.\d+\.\d+", version):
++                continue
++            if version in excluded or version_tuple(version) >= target_order:
++                continue
++            asset = next(
++                (item for item in (release.get("assets") or [])
++                 if item.get("name") == "AHF-Silumin-Manifest.json"),
++                None,
++            )
++            if asset:
++                candidates.append((version_tuple(version), version, asset))
++
++        candidates.sort(key=lambda item: item[0], reverse=True)
++        manifests = []
++        for _order, version, asset in candidates[:limit]:
++            try:
++                headers = {"User-Agent": "Silumin-Vostok-AHF-ReleaseBuilder"}
++                token = os.environ.get("GH_TOKEN", "").strip()
++                if token:
++                    headers["Authorization"] = f"Bearer {token}"
++                request = urllib.request.Request(asset["browser_download_url"], headers=headers)
++                with urllib.request.urlopen(request, timeout=45) as response:
++                    data = json.loads(response.read().decode("utf-8"))
++                if str(data.get("version")) != version or not isinstance(data.get("files"), list):
++                    print(f"Skipping historical manifest with unexpected version: {version}")
++                    continue
++                manifests.append(data)
++            except Exception as exc:
++                print(f"Skipping historical manifest {version}: {exc}")
++        return manifests
++    except Exception as exc:
++        print(f"Could not load historical manifests ({exc}); direct previous-version patch remains available.")
++        return []
++
++
+ def collect_files(root: Path) -> list[dict]:
+@@ -190,3 +247,24 @@
+     else:
+         print("No incremental patch created for the first installer migration release.")
++    if previous:
++        for historical in previous_manifests(args.repo, args.version, {old_version}):
++            historical_version = str(historical.get("version", ""))
++            old_files = {
++                safe_relative(item["path"]): str(item.get("sha256", "")).lower()
++                for item in historical.get("files", [])
++                if isinstance(item, dict) and item.get("path")
++            }
++            new_by_path = {item["path"]: item for item in entries}
++            changed = [
++                item for item in entries
++                if old_files.get(item["path"]) != item["sha256"].lower()
++            ]
++            deleted = sorted(set(old_files) - set(new_by_path))
++            patch_name = f"AHF-Silumin-Patch-from-{historical_version}.zip"
++            if (dist / patch_name).exists():
++                continue
++            write_update_zip(
++                dist / patch_name, payload, manifest, changed,
++                "patch", historical_version, deleted,
++            )
+     return 0
