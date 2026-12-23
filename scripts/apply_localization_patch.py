@@ -186,7 +186,7 @@ def main() -> int:
             render_file_patch(source_root, file_patch) for file_patch in patches
         ]
         for target, result in prepared:
-            with target.open("w", encoding="utf-8", newline="\\n") as destination:
+            with target.open("w", encoding="utf-8", newline="\n") as destination:
                 destination.write(result)
 
         summary = ", ".join(f"{p.old_path} ({len(p.hunks)} hunks)" for p in patches)
