@@ -393,11 +393,10 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -116,5 +116,57 @@
+@@ -116,4 +116,56 @@
      return str(exc)
  
  
- class GithubReleaseWorker(QThread):
 +def filter_releases_by_direction(releases: list[dict], current_version: str, rollback: bool = False) -> list[dict]:
 +    """Return stable semantic versions newer than, or older than, the installed version."""
 +    current = _version_tuple(current_version)
@@ -565,7 +564,9 @@
 +})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
-@@ -8,2 +8,3 @@
+@@ -7,4 +7,5 @@
+ from pathlib import Path
+ 
  from ui.interface_language import TRANSLATIONS
 +from services.github_updater import filter_releases_by_direction
  from version import APP_VERSION
@@ -592,7 +593,9 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -1,2 +1,16 @@
+@@ -91,4 +91,18 @@
+ 
+ 
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
 +        releases = [
 +            {"tag_name": "v1.8.46"},
@@ -611,8 +614,7 @@
      unittest.main()
 --- a/ui/connection_window.py
 +++ b/ui/connection_window.py
-@@ -32,3 +32,6 @@
- from services.github_updater import GithubReleaseWorker, SelfUpdateWorker, clear_saved_token, launch_installer
+@@ -28,2 +28,5 @@
 -from services.github_updater import GithubReleaseWorker, SelfUpdateWorker, clear_saved_token, launch_installer
 +from services.github_updater import (
 +    GithubReleaseListWorker, GithubReleaseWorker, SelfUpdateWorker,
