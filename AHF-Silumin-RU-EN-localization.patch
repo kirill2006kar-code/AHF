@@ -1,6 +1,6 @@
 --- a/ui/interface_language.py
 +++ b/ui/interface_language.py
-@@ -1,7 +1,8 @@
+@@ -1,7 +1,8 @@ -1,7 +1,8 @@
  """Presentation-only translations. Operational text and combo data are untouched."""
  from PySide6.QtCore import QObject, QEvent, QSettings
  import re
@@ -10,7 +10,7 @@
  
  TRANSLATIONS = dict(line.split('|',1) for line in '''ГЛАВНОЕ МЕНЮ|MAIN MENU
  Состояние|Status
-@@ -1089,6 +1090,9 @@
+@@ -1089,6 +1090,9 @@ -1089,6 +1090,9 @@
          self.settings = QSettings('Sinexcel AHF Control', 'Sinexcel AHF Control')
          self.language = str(self.settings.value('ui/interface_language', 'ru'))
          self._template_translations = []
@@ -20,7 +20,7 @@
          for source, target in TRANSLATIONS.items():
              if '{' not in source or source.count('{') != target.count('{'):
                  continue
-@@ -1190,11 +1194,105 @@
+@@ -1190,11 +1194,105 @@ -1190,11 +1194,105 @@
          if current != target:
              setter(target)
  
@@ -126,7 +126,7 @@
          # Translate tooltips and help text for every QWidget.
          self._apply_text_property(widget, widget.toolTip, widget.setToolTip, 'tooltip')
          self._apply_text_property(widget, widget.statusTip, widget.setStatusTip, 'statustip')
-@@ -1283,6 +1381,11 @@
+@@ -1283,6 +1381,11 @@ -1283,6 +1381,11 @@
              return
  
          if isinstance(widget, QComboBox):
@@ -138,7 +138,7 @@
              old = widget.blockSignals(True)
              try:
                  for index in range(widget.count()):
-@@ -1300,6 +1403,7 @@
+@@ -1300,6 +1403,7 @@ -1300,6 +1403,7 @@
                          widget.setItemText(index, target)
              finally:
                  widget.blockSignals(old)
@@ -146,7 +146,7 @@
              return
  
          if isinstance(widget, QTabWidget):
-@@ -1351,13 +1455,15 @@
+@@ -1351,13 +1455,15 @@ -1351,13 +1455,15 @@
  
          if isinstance(widget, (QLabel, QPushButton, QCheckBox)):
              getter, setter = widget.text, widget.setText
@@ -165,7 +165,7 @@
  
      def eventFilter(self, obj, event):
          # A global QApplication event filter sees both QWidget and QWindow
-@@ -1365,10 +1471,15 @@
+@@ -1365,10 +1471,15 @@ -1365,10 +1471,15 @@
          if not isinstance(obj, QWidget):
              return False
          event_type = event.type()
@@ -182,12 +182,18 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,208 @@
+@@ -1858,3 +1969,214 @@ -1858,3 +1969,208 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
 +    "Обновлений нет.": "No updates available.",
 +    "Текущая версия:": "Current version:",
 +    "Последняя версия GitHub:": "Latest GitHub version:",
++    "Выбрать версию": "Select version",
++    "Откат версии": "Roll back",
++    "Загрузка списка версий GitHub…": "Loading GitHub release list…",
++    "Подготовка выбранной версии": "Preparing selected version",
++    "Полный пакет выбранной старой версии проверен и подготовлен.": "The full package for the selected previous version has been verified and prepared.",
++    "Сейчас программа закроется, выполнит откат и автоматически запустится снова.": "The application will now close, roll back, and restart automatically.",
  })
 +
 +
@@ -393,7 +399,7 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -141,3 +141,55 @@
+@@ -141,3 +141,55 @@ -141,3 +141,55 @@
      return str(exc)
  
  
@@ -449,7 +455,7 @@
 +            self.failed.emit(str(exc))
 +
 +
-@@ -144,11 +196,13 @@
+@@ -144,10 +196,12 @@ -144,10 +196,12 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
@@ -465,8 +471,7 @@
 +        self.target_release = target_release
 +        self.allow_downgrade = bool(allow_downgrade)
  
-     def run(self):
-@@ -154,7 +208,10 @@
+@@ -154,7 +208,10 @@ -154,7 +208,10 @@
      def run(self):
          try:
              self.download_progress.emit(-1, 0)
@@ -479,13 +484,13 @@
 +            else:
 +                release = self.target_release
              tag = str(release.get("tag_name", "")).strip()
-@@ -162,4 +219,4 @@
+@@ -162,4 +219,4 @@ -162,4 +219,4 @@
              if not latest_version:
                  raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
 -            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
 +            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
                  self.succeeded.emit({
-@@ -175,23 +232,38 @@
+@@ -175,23 +232,38 @@ -175,23 +232,38 @@
              local_version = None
  
 -            if not installed:
@@ -543,34 +548,20 @@
 +                )
  
              asset_name = Path(str(asset["name"])).name
-@@ -222,3 +294,4 @@
+@@ -222,3 +294,4 @@ -222,3 +294,4 @@
                  "path": str(downloaded), "sha256": actual_hash,
                  "url": release.get("html_url", ""), "notes": release.get("body", ""),
 +                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
              })
-@@ -2140,4 +2140,13 @@
- # Diagnostic status shown when a register block is valid but contains no waveform variation.
- FRAGMENT_TRANSLATIONS.update({
-     "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
- })
-+
-+FRAGMENT_TRANSLATIONS.update({
-+    "Выбрать версию": "Select version",
-+    "Откат версии": "Roll back",
-+    "Загрузка списка версий GitHub…": "Loading GitHub release list…",
-+    "Подготовка выбранной версии": "Preparing selected version",
-+    "Полный пакет выбранной старой версии проверен и подготовлен.": "The full package for the selected previous version has been verified and prepared.",
-+    "Сейчас программа закроется, выполнит откат и автоматически запустится снова.": "The application will now close, roll back, and restart automatically.",
-+})
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
-@@ -7,4 +7,5 @@
+@@ -7,4 +7,5 @@ -7,4 +7,5 @@
  from pathlib import Path
  
  from ui.interface_language import TRANSLATIONS
 +from services.github_updater import filter_releases_by_direction
  from version import APP_VERSION
-@@ -41,12 +41,21 @@
+@@ -41,12 +42,21 @@ -41,12 +41,21 @@
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
          event_filter = source.split("    def eventFilter", 1)[1].split("    def change", 1)[0]
          paint_branch = event_filter.split("elif event_type == QEvent.Type.Paint", 1)[1]
@@ -593,7 +584,7 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -91,4 +92,18 @@
+@@ -91,4 +101,18 @@ -91,4 +92,18 @@
  
  
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
@@ -614,14 +605,14 @@
      unittest.main()
 --- a/ui/connection_window.py
 +++ b/ui/connection_window.py
-@@ -28,2 +28,5 @@
+@@ -28,2 +28,5 @@ -28,2 +28,5 @@
 -from services.github_updater import GithubReleaseWorker, SelfUpdateWorker, clear_saved_token, launch_installer
 +from services.github_updater import (
 +    GithubReleaseListWorker, GithubReleaseWorker, SelfUpdateWorker,
 +    clear_saved_token, filter_releases_by_direction, launch_installer,
 +)
  from version import APP_VERSION
-@@ -387,8 +390,11 @@
+@@ -387,8 +390,11 @@ -387,8 +390,11 @@
      def _fit_font(self) -> None:
          if not hasattr(self, "_max_px"):
              return
@@ -633,7 +624,7 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4519,5 +4525,12 @@
+@@ -4519,5 +4525,12 @@ -4519,5 +4525,12 @@
          self.update_status = label(f"Версия {APP_VERSION}")
          maintenance_row.addWidget(self.update_status, 1)
 -        maintenance_row.addStretch(1)
@@ -647,7 +638,7 @@
 +        maintenance_row.addWidget(self.rollback_version_button)
          col.addLayout(interval_row)
          col.addLayout(maintenance_row)
-@@ -4655,7 +4668,10 @@
+@@ -4656,7 +4669,10 @@ -4655,7 +4668,10 @@
      def _program_update(self):
          if getattr(self, "_updater_thread", None) is not None and self._updater_thread.isRunning():
              return
@@ -658,7 +649,7 @@
          clear_saved_token()
          self.update_button.setEnabled(False)
 +        self._set_version_actions_enabled(False)
-@@ -4675,4 +4691,100 @@
+@@ -4672,3 +4688,100 @@ -4672,3 +4688,100 @@
          self._updater_thread.start()
  
 +    def _set_version_actions_enabled(self, enabled: bool):
@@ -757,16 +748,16 @@
 +        self._updater_thread.failed.connect(self._github_update_failed)
 +        self._updater_thread.succeeded.connect(self._github_update_result)
 +        self._updater_thread.start()
- 
++
      def _github_download_progress(self, downloaded: int, total: int):
-@@ -4700,5 +4812,6 @@
+@@ -4699,5 +4812,6 @@ -4700,5 +4812,6 @@
      def _github_update_failed(self, message):
          self.update_status.setText("Не удалось выполнить обновление")
          self.update_progress.setVisible(False)
          self.update_button.setEnabled(True)
 +        self._set_version_actions_enabled(True)
          QMessageBox.warning(self, "Обновление программы", message)
-@@ -4709,7 +4822,17 @@
+@@ -4709,7 +4823,17 @@ -4709,7 +4822,17 @@
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
 -            QMessageBox.information(
@@ -789,7 +780,7 @@
 +                )
 +            QMessageBox.information(self, "Обновление программы", message)
              return
-@@ -4735,9 +4858,39 @@
+@@ -4732,9 +4856,39 @@ -4735,9 +4858,39 @@
          else:
 -            title = "Доступно обновление"
 -            message = (
@@ -836,29 +827,29 @@
 +                "Скачать и применить обновление сейчас?"
 +            )
          answer = QMessageBox.question(
-@@ -4760,4 +4883,5 @@
+@@ -4745,4 +4899,5 @@ -4760,4 +4883,5 @@
          if answer != QMessageBox.StandardButton.Yes:
              self.update_status.setText("Обновление загружено и проверено; установка отложена")
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              return
-@@ -4780,3 +4904,4 @@
+@@ -4760,3 +4915,4 @@ -4780,3 +4904,4 @@
                  self.update_status.setText("Пакет обновления скачан и проверен")
                  self.update_button.setEnabled(True)
 +                self._set_version_actions_enabled(True)
                  QMessageBox.information(
-@@ -4810,2 +4935,3 @@
+@@ -4771,2 +4927,3 @@ -4810,2 +4935,3 @@
              self._install_worker = SelfUpdateWorker(
 +            self._pending_update_rollback = bool(result.get("rollback"))
                  result["path"], result["sha256"], result["latest"], self
-@@ -4825,5 +4951,6 @@
+@@ -4778,5 +4935,6 @@ -4825,5 +4951,6 @@
          except Exception as exc:
              self.update_status.setText("Ошибка установки обновления")
              self.update_progress.setVisible(False)
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              QMessageBox.critical(self, "Установка обновления", str(exc))
-@@ -4860,8 +4987,16 @@
+@@ -4784,8 +4942,16 @@ -4860,8 +4987,16 @@
 -    def _self_update_prepared(self):
 -        QMessageBox.information(
 -            self,
@@ -885,7 +876,7 @@
 +        QApplication.quit()
 --- a/ui/phasor_widget.py
 +++ b/ui/phasor_widget.py
-@@ -263,13 +263,16 @@
+@@ -263,13 +263,16 @@ -263,13 +263,16 @@
          for row, (signal, label, _addresses, _rms) in enumerate((entry for entry in SIGNALS for _ in PHASES)):
              phase = PHASES[row % 3]
              values = (f"{label} {phase}", "—", "—", "—", "—", "Нет данных")
@@ -902,7 +893,7 @@
          self.table.verticalHeader().setDefaultSectionSize(26)
          self.table.setMaximumHeight(9 * 27 + 36)
          self.diagram = PhasorDiagram()
-@@ -330,6 +333,7 @@
+@@ -332,6 +335,7 @@ -330,6 +333,7 @@
          row = 0
          for signal, group in groups:
              for phase in PHASES:
@@ -911,7 +902,7 @@
 +                signal_label = next(label for key, label, _addresses, _rms in SIGNALS if key == signal)
 +                name = f"{signal_label} {phase}"
                  angle = channel.phase_absolute_deg
-@@ -362,9 +365,12 @@
+@@ -362,9 +366,12 @@ -362,9 +365,12 @@
                      item.setForeground(QColor("#f4bd4f" if col == 5 and "предвар" in value.lower()
                                                or col == 5 and "недостовер" in value.lower()
                                                or col == 5 and "не подтверж" in value.lower()
@@ -924,7 +915,7 @@
 +        if language_manager is not None:
 +            language_manager.apply(self.table)
          self.diagram.relative_mode = self.relative_button.isChecked()
-@@ -402,3 +409,6 @@
+@@ -402,3 +409,6 @@ -402,3 +409,6 @@
              for col in range(1, self.table.columnCount()):
                  self.table.item(row, col).setText("Нет данных")
 +        language_manager = getattr(QApplication.instance(), "interface_language", None)
