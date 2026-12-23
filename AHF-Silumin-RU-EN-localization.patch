@@ -592,7 +592,6 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-
 @@ -1,2 +1,16 @@
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
 +        releases = [
