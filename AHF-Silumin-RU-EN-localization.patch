@@ -450,7 +450,7 @@
 +
 +
  class GithubReleaseWorker(QThread):
-@@ -202,10 +202,12 @@
+@@ -144,10 +144,12 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
@@ -466,7 +466,7 @@
 +        self.allow_downgrade = bool(allow_downgrade)
  
      def run(self):
-@@ -209,7 +209,10 @@
+@@ -154,7 +154,10 @@
      def run(self):
          try:
              self.download_progress.emit(-1, 0)
@@ -479,13 +479,13 @@
 +            else:
 +                release = self.target_release
              tag = str(release.get("tag_name", "")).strip()
-@@ -215,4 +215,4 @@
+@@ -162,4 +162,4 @@
              if not latest_version:
                  raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
 -            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
 +            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
                  self.succeeded.emit({
-@@ -231,23 +231,38 @@
+@@ -175,23 +175,38 @@
              local_version = None
  
 -            if not installed:
@@ -543,7 +543,7 @@
 +                )
  
              asset_name = Path(str(asset["name"])).name
-@@ -283,3 +283,4 @@
+@@ -222,3 +222,4 @@
                  "path": str(downloaded), "sha256": actual_hash,
                  "url": release.get("html_url", ""), "notes": release.get("body", ""),
 +                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
@@ -633,7 +633,7 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4518,4 +4518,11 @@
+@@ -4519,5 +4519,12 @@
          self.update_status = label(f"Версия {APP_VERSION}")
          maintenance_row.addWidget(self.update_status, 1)
 -        maintenance_row.addStretch(1)
@@ -645,6 +645,7 @@
 +        self.rollback_version_button.setMinimumWidth(116)
 +        self.rollback_version_button.clicked.connect(lambda: self._show_release_selector(True))
 +        maintenance_row.addWidget(self.rollback_version_button)
+         col.addLayout(interval_row)
          col.addLayout(maintenance_row)
 @@ -4655,7 +4655,9 @@
      def _program_update(self):
