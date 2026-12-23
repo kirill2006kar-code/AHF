@@ -10,7 +10,13 @@
  
  TRANSLATIONS = dict(line.split('|',1) for line in '''ГЛАВНОЕ МЕНЮ|MAIN MENU
  Состояние|Status
-@@ -1089,6 +1090,9 @@
+@@ -636,3 +637,5 @@
+     "Версия {APP_VERSION}": "Version {APP_VERSION}",
+     "Проверить обновления": "Check for updates",
++    "Выбрать версию": "Select Version",
++    "Откат версии": "Rollback Version",
+     "Проверка GitHub…": "Checking GitHub…",
+@@ -1089,6 +1092,9 @@
          self.settings = QSettings('Sinexcel AHF Control', 'Sinexcel AHF Control')
          self.language = str(self.settings.value('ui/interface_language', 'ru'))
          self._template_translations = []
@@ -20,7 +26,7 @@
          for source, target in TRANSLATIONS.items():
              if '{' not in source or source.count('{') != target.count('{'):
                  continue
-@@ -1190,11 +1194,105 @@
+@@ -1190,11 +1196,105 @@
          if current != target:
              setter(target)
  
@@ -126,7 +132,7 @@
          # Translate tooltips and help text for every QWidget.
          self._apply_text_property(widget, widget.toolTip, widget.setToolTip, 'tooltip')
          self._apply_text_property(widget, widget.statusTip, widget.setStatusTip, 'statustip')
-@@ -1283,6 +1381,11 @@
+@@ -1283,6 +1383,11 @@
              return
  
          if isinstance(widget, QComboBox):
@@ -138,7 +144,7 @@
              old = widget.blockSignals(True)
              try:
                  for index in range(widget.count()):
-@@ -1300,6 +1403,7 @@
+@@ -1300,6 +1405,7 @@
                          widget.setItemText(index, target)
              finally:
                  widget.blockSignals(old)
@@ -146,7 +152,7 @@
              return
  
          if isinstance(widget, QTabWidget):
-@@ -1351,13 +1455,15 @@
+@@ -1351,13 +1457,15 @@
  
          if isinstance(widget, (QLabel, QPushButton, QCheckBox)):
              getter, setter = widget.text, widget.setText
@@ -165,7 +171,7 @@
  
      def eventFilter(self, obj, event):
          # A global QApplication event filter sees both QWidget and QWindow
-@@ -1365,10 +1471,15 @@
+@@ -1365,10 +1473,15 @@
          if not isinstance(obj, QWidget):
              return False
          event_type = event.type()
@@ -182,14 +188,14 @@
          ):
              # Translate live text widgets before paint. Item views, combo-box
              # models and custom-drawn canvases are deliberately excluded here:
-@@ -1858,3 +1969,214 @@
+@@ -1858,3 +1971,214 @@
  FRAGMENT_TRANSLATIONS.update({
      "Плоский waveform-ответ при ненулевом RMS:": "Flat waveform block despite non-zero RMS: ",
 +    "Обновлений нет.": "No updates available.",
 +    "Текущая версия:": "Current version:",
 +    "Последняя версия GitHub:": "Latest GitHub version:",
-+    "Выбрать версию": "Select version",
-+    "Откат версии": "Roll back",
++    "Выбрать версию": "Select Version",
++    "Откат версии": "Rollback Version",
 +    "Загрузка списка версий GitHub…": "Loading GitHub release list…",
 +    "Подготовка выбранной версии": "Preparing selected version",
 +    "Полный пакет выбранной старой версии проверен и подготовлен.": "The full package for the selected previous version has been verified and prepared.",
@@ -785,7 +791,7 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -91,4 +101,38 @@
+@@ -91,4 +101,40 @@
  
  
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
@@ -801,6 +807,8 @@
 +        older = filter_releases_by_direction(releases, "1.8.44", rollback=True)
 +        self.assertEqual(["v1.8.46", "v1.8.45"], [item["tag_name"] for item in newer])
 +        self.assertEqual(["v1.8.43"], [item["tag_name"] for item in older])
++        self.assertEqual("Select Version", TRANSLATIONS.get("Выбрать версию"))
++        self.assertEqual("Rollback Version", TRANSLATIONS.get("Откат версии"))
 +
 +    def test_update_after_rollback_uses_consecutive_delta_chain(self) -> None:
 +        releases = [
