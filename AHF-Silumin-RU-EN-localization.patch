@@ -404,7 +404,7 @@
  
  
 +def filter_releases_by_direction(releases: list[dict], current_version: str, rollback: bool = False) -> list[dict]:
-+    """Return stable semantic versions newer than, or older than, the installed version."""
++    """Return stable semantic versions newer than, or older than, the installed version, newest first."""
 +    current = _version_tuple(current_version)
 +    eligible = []
 +    for release in releases:
