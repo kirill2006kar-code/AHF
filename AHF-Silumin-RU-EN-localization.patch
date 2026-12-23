@@ -431,17 +431,26 @@
          font = self.font()
          for size in range(self._max_px, self._min_px - 1, -1):
              font.setPixelSize(size)
-@@ -4709,7 +4709,10 @@
+@@ -4709,7 +4709,16 @@
              self.update_button.setEnabled(True)
 -            QMessageBox.information(
 -                self, "Обновление программы",
-+            message = (
-                 f"Обновлений нет.\nТекущая версия: {result.get('current', APP_VERSION)}"
-                 f"\nПоследняя версия GitHub: {result.get('latest', '—')}"
-             )
+-                f"Обновлений нет.\nТекущая версия: {result.get('current', APP_VERSION)}"
+-                f"\nПоследняя версия GitHub: {result.get('latest', '—')}"
+-            )
++            current_version = result.get('current', APP_VERSION)
++            latest_version = result.get('latest', '—')
 +            language_manager = getattr(QApplication.instance(), "interface_language", None)
-+            if language_manager is not None:
-+                message = language_manager.translate(message)
++            if language_manager is not None and getattr(language_manager, "language", "ru") == "en":
++                message = (
++                    f"No updates available.\nCurrent version: {current_version}"
++                    f"\nLatest GitHub version: {latest_version}"
++                )
++            else:
++                message = (
++                    f"Обновлений нет.\nТекущая версия: {current_version}"
++                    f"\nПоследняя версия GitHub: {latest_version}"
++                )
 +            QMessageBox.information(self, "Обновление программы", message)
              return
 --- a/ui/phasor_widget.py
