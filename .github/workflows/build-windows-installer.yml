@@ -37,6 +37,10 @@ jobs:
           $patchPath = "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
           # These two upstream Python files are checked out with CRLF on Windows,
           # while the maintained patch uses the repository's LF line endings.
+          $patchText = [System.IO.File]::ReadAllText($patchPath, [System.Text.Encoding]::UTF8)
+          $patchText = $patchText.Replace("`r`n", "`n").Replace("`r", "`n")
+          [System.IO.File]::WriteAllText($patchPath, $patchText, [System.Text.UTF8Encoding]::new($false))
+
           foreach ($relativePath in @("services/github_updater.py", "ui/connection_window.py")) {
             $targetPath = Join-Path $PWD "ahf-source/$relativePath"
             $sourceText = [System.IO.File]::ReadAllText($targetPath, [System.Text.Encoding]::UTF8)
