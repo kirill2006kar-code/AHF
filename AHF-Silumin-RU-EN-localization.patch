@@ -399,7 +399,7 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -141,3 +141,55 @@
+@@ -141,3 +141,180 @@
      return str(exc)
  
  
@@ -422,6 +422,41 @@
 +        key=lambda item: _version_tuple(str(item.get("tag_name", "")).strip().lstrip("vV")),
 +        reverse=True,
 +    )
++
++
++def build_delta_chain(releases: list[dict], current_version: str, target_version: str):
++    """Find consecutive release patches that lead from the installed to the target version."""
++    current = _version_tuple(current_version)
++    target = _version_tuple(target_version)
++    candidates = []
++    for release in releases:
++        if release.get("draft") or release.get("prerelease"):
++            continue
++        version = str(release.get("tag_name", "")).strip().lstrip("vV")
++        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
++            continue
++        order = _version_tuple(version)
++        if current < order <= target:
++            candidates.append((order, release))
++    candidates.sort(key=lambda item: item[0])
++    expected_version = current_version
++    chain = []
++    for order, release in candidates:
++        version = str(release.get("tag_name", "")).strip().lstrip("vV")
++        asset_name = f"AHF-Silumin-Patch-from-{expected_version}.zip"
++        asset = next(
++            (item for item in (release.get("assets") or []) if item.get("name") == asset_name),
++            None,
++        )
++        if asset is None:
++            return None
++        chain.append((release, asset))
++        expected_version = version
++        if order == target:
++            break
++    if _version_tuple(expected_version) != target:
++        return None
++    return chain or None
 +
 +
 +class GithubReleaseListWorker(QThread):
@@ -455,7 +490,98 @@
 +            self.failed.emit(str(exc))
 +
 +
-@@ -144,10 +196,12 @@
++def _download_delta_chain(chain, current_manifest, current_version, target_version, temp_dir, worker):
++    """Download and combine consecutive verified deltas into one installable patch ZIP."""
++    merged_files = {}
++    expected_from = current_version
++    final_manifest = None
++    downloaded_steps = []
++    for index, (step_release, asset) in enumerate(chain, 1):
++        step_version = str(step_release.get("tag_name", "")).strip().lstrip("vV")
++        asset_name = Path(str(asset.get("name", "update.zip"))).name
++        expected_hash = _read_sidecar(asset_name, step_release.get("assets") or [])
++        step_dir = temp_dir / f"delta_{index}"
++        step_dir.mkdir(parents=True, exist_ok=True)
++        worker.progress.emit(f"Загрузка промежуточного патча {index}/{len(chain)}: {asset_name}…")
++        downloaded, _actual_hash = _download_asset(asset, expected_hash, step_dir, worker)
++        downloaded_steps.append(downloaded)
++        with zipfile.ZipFile(downloaded, "r") as archive:
++            bad = archive.testzip()
++            if bad:
++                raise RuntimeError(f"Повреждён промежуточный ZIP: {bad}.")
++            meta = json.loads(archive.read("update.json").decode("utf-8"))
++            if meta.get("mode") != "patch":
++                raise RuntimeError(f"Пакет {asset_name} не является инкрементальным патчем.")
++            if str(meta.get("from_version")) != expected_from:
++                raise RuntimeError(f"Патч {asset_name} рассчитан на {meta.get('from_version')}, а ожидалась версия {expected_from}.")
++            if str(meta.get("to_version")) != step_version:
++                raise RuntimeError(f"Версия внутри {asset_name} не совпадает с релизом.")
++            step_manifest = json.loads(archive.read("install_manifest.json").decode("utf-8"))
++            if str(step_manifest.get("version")) != step_version:
++                raise RuntimeError(f"Manifest внутри {asset_name} содержит неверную версию.")
++            manifest_files = {_safe_relative(item["path"]): item for item in step_manifest.get("files", [])}
++            changed_in_step = set()
++            for item in meta.get("files", []):
++                relative = _safe_relative(item["path"])
++                if relative in changed_in_step:
++                    raise RuntimeError(f"Файл {relative} повторяется в метаданных патча.")
++                expected = manifest_files.get(relative)
++                if expected is None:
++                    raise RuntimeError(f"Файл {relative} отсутствует в manifest {step_version}.")
++                if str(item.get("sha256", "")).lower() != str(expected.get("sha256", "")).lower():
++                    raise RuntimeError(f"SHA-256 файла {relative} не совпадает с manifest.")
++                try:
++                    data = archive.read(f"files/{relative}")
++                except KeyError as exc:
++                    raise RuntimeError(f"Файл {relative} отсутствует в {asset_name}.") from exc
++                if len(data) != int(expected.get("size", -1)):
++                    raise RuntimeError(f"Размер файла {relative} не совпадает с manifest.")
++                if hashlib.sha256(data).hexdigest().lower() != str(expected.get("sha256", "")).lower():
++                    raise RuntimeError(f"Контрольная сумма файла {relative} не совпадает.")
++                merged_files[relative] = data
++                changed_in_step.add(relative)
++            deleted_in_step = {_safe_relative(value) for value in meta.get("deleted_files", [])}
++            if changed_in_step & deleted_in_step:
++                raise RuntimeError(f"Патч {asset_name} одновременно изменяет и удаляет один файл.")
++            for relative in deleted_in_step:
++                merged_files.pop(relative, None)
++            final_manifest = step_manifest
++            expected_from = step_version
++    if final_manifest is None or expected_from != target_version:
++        raise RuntimeError("Цепочка инкрементальных патчей не дошла до выбранной версии.")
++    final_manifest_files = {_safe_relative(item["path"]): item for item in final_manifest.get("files", [])}
++    merged_files = {relative: data for relative, data in merged_files.items() if relative in final_manifest_files}
++    for relative, data in merged_files.items():
++        expected = str(final_manifest_files[relative].get("sha256", "")).lower()
++        if hashlib.sha256(data).hexdigest().lower() != expected:
++            raise RuntimeError(f"Итоговый файл {relative} не совпадает с manifest {target_version}.")
++    original_paths = {_safe_relative(item["path"]) for item in current_manifest.get("files", [])}
++    deleted_files = sorted(original_paths - set(final_manifest_files))
++    update_files = [
++        {"path": relative, "sha256": str(final_manifest_files[relative]["sha256"]).lower()}
++        for relative in sorted(merged_files)
++    ]
++    combined_meta = {
++        "mode": "patch", "from_version": current_version, "to_version": target_version,
++        "files": update_files, "deleted_files": deleted_files,
++    }
++    combined_name = f"AHF-Silumin-Patch-chain-from-{current_version}-to-{target_version}.zip"
++    combined_path = temp_dir / combined_name
++    worker.progress.emit("Объединение проверенных промежуточных патчей…")
++    with zipfile.ZipFile(combined_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
++        archive.writestr("update.json", json.dumps(combined_meta, ensure_ascii=False, indent=2).encode("utf-8"))
++        archive.writestr("install_manifest.json", json.dumps(final_manifest, ensure_ascii=False, indent=2).encode("utf-8"))
++        for relative, data in merged_files.items():
++            archive.writestr(f"files/{relative}", data)
++    digest = hashlib.sha256()
++    with combined_path.open("rb") as stream:
++        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
++            digest.update(chunk)
++    for step_path in downloaded_steps:
++        step_path.unlink(missing_ok=True)
++    return combined_path, digest.hexdigest().lower(), combined_name
+
+@@ -144,10 +321,12 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
@@ -471,7 +597,7 @@
 +        self.target_release = target_release
 +        self.allow_downgrade = bool(allow_downgrade)
  
-@@ -154,7 +208,10 @@
+@@ -154,7 +333,10 @@
      def run(self):
          try:
              self.download_progress.emit(-1, 0)
@@ -484,13 +610,13 @@
 +            else:
 +                release = self.target_release
              tag = str(release.get("tag_name", "")).strip()
-@@ -162,4 +219,4 @@
+@@ -162,4 +344,4 @@
              if not latest_version:
                  raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
 -            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
 +            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
                  self.succeeded.emit({
-@@ -175,23 +232,38 @@
+@@ -175,23 +357,55 @@
              local_version = None
  
 -            if not installed:
@@ -512,6 +638,7 @@
 -                self.progress.emit(
 -                    f"Подготовка {'инкрементального' if kind == 'patch' else 'полного'} пакета {latest_version}…"
 -                )
++            delta_chain = None
 +            if not installed:
 +                if self.allow_downgrade:
 +                    raise RuntimeError("Откат доступен только для установленной EXE-версии программы.")
@@ -540,26 +667,100 @@
 +                    asset = next((x for x in assets if x.get("name") == patch_name), None)
 +                    kind = "patch" if asset else "full"
 +                    if asset is None:
-+                        asset = next((x for x in assets if x.get("name") == _FULL_UPDATE_ASSET), None)
-+                if asset is None:
++                        self.progress.emit("Поиск цепочки промежуточных инкрементальных патчей…")
++                        all_releases = []
++                        for page in range(1, 11):
++                            with _request(f"{_API}/releases?per_page=100&page={page}") as response:
++                                batch = json.loads(response.read().decode("utf-8"))
++                            if not isinstance(batch, list):
++                                raise RuntimeError("GitHub вернул неверный список релизов.")
++                            if not batch:
++                                break
++                            all_releases.extend(batch)
++                            if len(batch) < 100:
++                                break
++                        delta_chain = build_delta_chain(all_releases, local_version, latest_version)
++                        if delta_chain:
++                            kind = "patch_chain"
++                        else:
++                            kind = "full"
++                            asset = next((x for x in assets if x.get("name") == _FULL_UPDATE_ASSET), None)
++                if kind != "patch_chain" and asset is None:
 +                    raise RuntimeError("В релизе отсутствует ZIP-пакет обновления.")
 +                self.progress.emit(
-+                    f"Подготовка {'инкрементального' if kind == 'patch' else 'полного'} пакета {latest_version}…"
++                    f"Подготовка {'инкрементального' if kind in ('patch', 'patch_chain') else 'полного'} пакета {latest_version}…"
 +                )
  
-             asset_name = Path(str(asset["name"])).name
-@@ -222,3 +294,4 @@
-                 "path": str(downloaded), "sha256": actual_hash,
-                 "url": release.get("html_url", ""), "notes": release.get("body", ""),
+-            asset_name = Path(str(asset["name"])).name
+@@ -198,27 +412,34 @@
+-            expected_hash = _read_sidecar(asset_name, assets)
+-            temp_dir = Path(tempfile.mkdtemp(prefix="ahf_update_"))
+-            self.progress.emit(f"Загрузка пакета {asset_name}…")
+-            downloaded, actual_hash = _download_asset(asset, expected_hash, temp_dir, self)
+-
+-            if kind == "installer":
+-                with downloaded.open("rb") as stream:
+-                    if stream.read(2) != b"MZ":
+-                        raise RuntimeError("Загруженный установщик не является Windows EXE.")
+-            else:
+-                self.progress.emit("Проверка ZIP-архива обновления…")
+-                with zipfile.ZipFile(downloaded, "r") as archive:
+-                    bad = archive.testzip()
+-                    if bad:
+-                        raise RuntimeError(f"В ZIP-архиве повреждён файл {bad}.")
+-                    meta = json.loads(archive.read("update.json").decode("utf-8"))
+-                    if str(meta.get("to_version")) != latest_version:
+-                        raise RuntimeError("Версия внутри ZIP не совпадает с GitHub Release.")
+-                    if kind == "patch" and str(meta.get("from_version")) != local_version:
+-                        raise RuntimeError("Патч предназначен для другой установленной версии.")
+-
+-            self.succeeded.emit({
+-                "update": True, "kind": kind, "current": self.current_version,
+-                "installed": local_version, "latest": latest_version, "name": asset_name,
+-                "path": str(downloaded), "sha256": actual_hash,
+-                "url": release.get("html_url", ""), "notes": release.get("body", ""),
+-            })
++            temp_dir = Path(tempfile.mkdtemp(prefix="ahf_update_"))
++            if kind == "patch_chain":
++                downloaded, actual_hash, asset_name = _download_delta_chain(
++                    delta_chain, local_manifest, local_version, latest_version, temp_dir, self
++                )
++            else:
++                asset_name = Path(str(asset["name"])).name
++                expected_hash = _read_sidecar(asset_name, assets)
++                self.progress.emit(f"Загрузка пакета {asset_name}…")
++                downloaded, actual_hash = _download_asset(asset, expected_hash, temp_dir, self)
++
++            if kind == "installer":
++                with downloaded.open("rb") as stream:
++                    if stream.read(2) != b"MZ":
++                        raise RuntimeError("Загруженный установщик не является Windows EXE.")
++            else:
++                self.progress.emit("Проверка ZIP-архива обновления…")
++                with zipfile.ZipFile(downloaded, "r") as archive:
++                    bad = archive.testzip()
++                    if bad:
++                        raise RuntimeError(f"В ZIP-архиве повреждён файл {bad}.")
++                    meta = json.loads(archive.read("update.json").decode("utf-8"))
++                    if str(meta.get("to_version")) != latest_version:
++                        raise RuntimeError("Версия внутри ZIP не совпадает с GitHub Release.")
++                    if kind in ("patch", "patch_chain") and str(meta.get("from_version")) != local_version:
++                        raise RuntimeError("Патч предназначен для другой установленной версии.")
++
++            self.succeeded.emit({
++                "update": True, "kind": kind, "current": self.current_version,
++                "installed": local_version, "latest": latest_version, "name": asset_name,
++                "path": str(downloaded), "sha256": actual_hash,
++                "url": release.get("html_url", ""), "notes": release.get("body", ""),
 +                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
-             })
++            })
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
 @@ -7,4 +7,5 @@
  from pathlib import Path
  
  from ui.interface_language import TRANSLATIONS
-+from services.github_updater import filter_releases_by_direction
++from services.github_updater import filter_releases_by_direction, build_delta_chain
  from version import APP_VERSION
 @@ -41,12 +42,21 @@
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
@@ -584,7 +785,7 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -91,4 +101,18 @@
+@@ -91,4 +101,38 @@
  
  
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
@@ -600,6 +801,26 @@
 +        older = filter_releases_by_direction(releases, "1.8.44", rollback=True)
 +        self.assertEqual(["v1.8.46", "v1.8.45"], [item["tag_name"] for item in newer])
 +        self.assertEqual(["v1.8.43"], [item["tag_name"] for item in older])
++
++    def test_update_after_rollback_uses_consecutive_delta_chain(self) -> None:
++        releases = [
++            {"tag_name": "v1.8.45", "assets": [{"name": "AHF-Silumin-Patch-from-1.8.44.zip"}]},
++            {"tag_name": "v1.8.44", "assets": [{"name": "AHF-Silumin-Patch-from-1.8.43.zip"}]},
++            {"tag_name": "v1.8.43", "assets": []},
++        ]
++        chain = build_delta_chain(releases, "1.8.43", "1.8.45")
++        self.assertEqual(
++            ["v1.8.44", "v1.8.45"],
++            [release["tag_name"] for release, _asset in chain],
++        )
++
++    def test_delta_chain_requires_every_intermediate_patch(self) -> None:
++        releases = [
++            {"tag_name": "v1.8.45", "assets": [{"name": "AHF-Silumin-Patch-from-1.8.44.zip"}]},
++            {"tag_name": "v1.8.44", "assets": []},
++            {"tag_name": "v1.8.43", "assets": []},
++        ]
++        self.assertIsNone(build_delta_chain(releases, "1.8.43", "1.8.45"))
 +
  if __name__ == "__main__":
      unittest.main()
