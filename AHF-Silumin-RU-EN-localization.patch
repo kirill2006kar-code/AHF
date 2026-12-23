@@ -780,8 +780,9 @@
 +                )
 +            QMessageBox.information(self, "Обновление программы", message)
              return
-@@ -4732,9 +4856,39 @@
-         else:
+@@ -4732,9 +4856,38 @@
+-        else:
++        elif result.get("rollback"):
 -            title = "Доступно обновление"
 -            message = (
 -                f"Доступна новая версия {result['latest']} (установлена {APP_VERSION}).\n\n"
@@ -789,7 +790,6 @@
 -                f"Размер: {size_mb:.2f} МБ\nSHA-256 проверен.\n\n"
 -                "Скачать и применить обновление сейчас?"
 -            )
-+        elif result.get("rollback"):
 +            language_manager = getattr(QApplication.instance(), "interface_language", None)
 +            is_en = getattr(language_manager, "language", "ru") == "en"
 +            title = "Confirm version rollback" if is_en else "Подтверждение отката версии"
@@ -827,29 +827,29 @@
 +                "Скачать и применить обновление сейчас?"
 +            )
          answer = QMessageBox.question(
-@@ -4745,4 +4899,5 @@
+@@ -4745,4 +4898,5 @@
          if answer != QMessageBox.StandardButton.Yes:
              self.update_status.setText("Обновление загружено и проверено; установка отложена")
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              return
-@@ -4760,3 +4915,4 @@
+@@ -4760,3 +4914,4 @@
                  self.update_status.setText("Пакет обновления скачан и проверен")
                  self.update_button.setEnabled(True)
 +                self._set_version_actions_enabled(True)
                  QMessageBox.information(
-@@ -4771,2 +4927,3 @@
+@@ -4771,2 +4926,3 @@
 +            self._pending_update_rollback = bool(result.get("rollback"))
              self._install_worker = SelfUpdateWorker(
                  result["path"], result["sha256"], result["latest"], self
-@@ -4778,5 +4935,6 @@
+@@ -4778,5 +4934,6 @@
          except Exception as exc:
              self.update_status.setText("Ошибка установки обновления")
              self.update_progress.setVisible(False)
              self.update_button.setEnabled(True)
 +            self._set_version_actions_enabled(True)
              QMessageBox.critical(self, "Установка обновления", str(exc))
-@@ -4784,8 +4942,16 @@
+@@ -4784,8 +4941,16 @@
 -    def _self_update_prepared(self):
 -        QMessageBox.information(
 -            self,
