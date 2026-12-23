@@ -7,6 +7,7 @@ on:
     paths:
       - "AHF-Silumin-RU-EN-localization.patch"
       - ".github/workflows/build-windows-installer.yml"
+      - "scripts/apply_localization_patch.py"
       - "scripts/configure_release.py"
       - "BUILD_TRIGGER.txt"
       - "RELEASE_VERSION_OVERRIDE.txt"
@@ -27,35 +28,12 @@ jobs:
       - name: Check out build configuration
         uses: actions/checkout@v4
 
-      - name: Clone upstream AHF Control and apply presentation patch
+      - name: Clone upstream AHF Control
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           git clone --depth 1 https://github.com/millirun-ctrl/AHF-Silumin.git ahf-source
           if ($LASTEXITCODE -ne 0) { throw "Could not clone the upstream AHF-Silumin source." }
-
-          $patchPath = "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
-          # These two upstream Python files are checked out with CRLF on Windows,
-          # while the maintained patch uses the repository's LF line endings.
-          $patchText = [System.IO.File]::ReadAllText($patchPath, [System.Text.Encoding]::UTF8)
-          $patchText = $patchText.Replace("`r`n", "`n").Replace("`r", "`n")
-          [System.IO.File]::WriteAllText($patchPath, $patchText, [System.Text.UTF8Encoding]::new($false))
-
-          foreach ($relativePath in @("services/github_updater.py", "ui/connection_window.py")) {
-            $targetPath = Join-Path $PWD "ahf-source/$relativePath"
-            $sourceText = [System.IO.File]::ReadAllText($targetPath, [System.Text.Encoding]::UTF8)
-            $sourceText = $sourceText.Replace("`r`n", "`n").Replace("`r", "`n")
-            [System.IO.File]::WriteAllText($targetPath, $sourceText, [System.Text.UTF8Encoding]::new($false))
-          }
-
-          git -C ahf-source apply --check $patchPath
-          if ($LASTEXITCODE -ne 0) {
-            git -C ahf-source rev-parse HEAD
-            git -C ahf-source ls-files --eol services/github_updater.py ui/connection_window.py
-            throw "Localization patch does not apply cleanly to the upstream source."
-          }
-          git -C ahf-source apply $patchPath
-          if ($LASTEXITCODE -ne 0) { throw "Could not apply the localization patch." }
 
           # Change only the visible idle button caption; keep its click handler unchanged.
           $connectionWindow = Join-Path $PWD "ahf-source/ui/connection_window.py"
@@ -71,6 +49,12 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: ahf-source/requirements.txt
+
+      - name: Apply RU/EN presentation patch
+        shell: pwsh
+        run: |
+          python "$env:GITHUB_WORKSPACE/scripts/apply_localization_patch.py" --source "$env:GITHUB_WORKSPACE/ahf-source" --patch "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
+          if ($LASTEXITCODE -ne 0) { throw "Could not apply the RU/EN presentation patch." }
 
       - name: Configure app version and update channel
         shell: pwsh
