@@ -33,9 +33,16 @@ jobs:
           git clone --depth 1 https://github.com/millirun-ctrl/AHF-Silumin.git ahf-source
           if ($LASTEXITCODE -ne 0) { throw "Could not clone the upstream AHF-Silumin source." }
 
-          git -C ahf-source apply --check "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
-          if ($LASTEXITCODE -ne 0) { throw "Localization patch does not apply cleanly to the upstream source." }
-          git -C ahf-source apply "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
+          $patchPath = "$env:GITHUB_WORKSPACE/AHF-Silumin-RU-EN-localization.patch"
+          # Git for Windows may check out individual upstream files with CRLF endings.
+          # Ignore whitespace differences only while matching patch context; inserted code is unchanged.
+          git -C ahf-source -c core.whitespace=cr-at-eol apply --check --ignore-whitespace $patchPath
+          if ($LASTEXITCODE -ne 0) {
+            git -C ahf-source rev-parse HEAD
+            git -C ahf-source ls-files --eol services/github_updater.py ui/connection_window.py
+            throw "Localization patch does not apply cleanly to the upstream source."
+          }
+          git -C ahf-source -c core.whitespace=cr-at-eol apply --ignore-whitespace $patchPath
           if ($LASTEXITCODE -ne 0) { throw "Could not apply the localization patch." }
 
           # Change only the visible idle button caption; keep its click handler unchanged.
