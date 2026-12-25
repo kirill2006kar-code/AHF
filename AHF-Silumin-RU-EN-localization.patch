@@ -807,7 +807,7 @@
 +            if temp_dir is not None and not keep_download:
 +                _remove_owned_update_temp_dir(temp_dir)
 
-@@ -392,5 +640,24 @@
+@@ -390,5 +638,24 @@
                  update_error_prefix = "Не удалось завершить обновление AHF Control: "
                  update_log_label = "Журнал: "
                  update_window_title = "Обновление AHF Control"
