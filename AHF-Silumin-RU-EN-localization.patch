@@ -405,7 +405,41 @@
 +})
 --- a/services/github_updater.py
 +++ b/services/github_updater.py
-@@ -141,3 +141,180 @@
+@@ -4,6 +4,7 @@
+-import hashlib
++import base64
++import hashlib
+ import json
+ import os
+ import re
+ import shutil
+ import ssl
+@@ -124,4 +125,24 @@
+     return destination, actual
+ 
+ 
++def _owned_update_temp_dir(path: str | Path) -> Path | None:
++    """Accept only direct updater-owned folders inside the system temp directory."""
++    try:
++        candidate = Path(path).resolve()
++        temp_root = Path(tempfile.gettempdir()).resolve()
++        if candidate.parent != temp_root:
++            return None
++        if not candidate.name.startswith(("ahf_update_", "ahf_update_stage_")):
++            return None
++        return candidate
++    except (OSError, RuntimeError, TypeError):
++        return None
++
++
++def _remove_owned_update_temp_dir(path: str | Path) -> None:
++    candidate = _owned_update_temp_dir(path)
++    if candidate is not None:
++        shutil.rmtree(candidate, ignore_errors=True)
++
++
+ def _network_error_message(exc: urllib.error.URLError) -> str:
+@@ -141,3 +162,180 @@
      return str(exc)
  
  
@@ -587,7 +621,7 @@
 +        step_path.unlink(missing_ok=True)
 +    return combined_path, digest.hexdigest().lower(), combined_name
 
-@@ -144,10 +321,12 @@
+@@ -144,10 +342,12 @@
  class GithubReleaseWorker(QThread):
      progress = Signal(str)
      download_progress = Signal(int, int)
@@ -603,8 +637,10 @@
 +        self.target_release = target_release
 +        self.allow_downgrade = bool(allow_downgrade)
  
-@@ -154,7 +333,10 @@
+@@ -154,7 +354,12 @@
      def run(self):
++        temp_dir: Path | None = None
++        keep_download = False
          try:
              self.download_progress.emit(-1, 0)
              self.progress.emit("Проверка публичных GitHub Releases…")
@@ -616,13 +652,13 @@
 +            else:
 +                release = self.target_release
              tag = str(release.get("tag_name", "")).strip()
-@@ -162,4 +344,4 @@
+@@ -162,4 +367,4 @@
              if not latest_version:
                  raise RuntimeError("В последнем релизе GitHub не указан номер версии.")
 -            if _version_tuple(latest_version) <= _version_tuple(self.current_version):
 +            if self.target_release is None and _version_tuple(latest_version) <= _version_tuple(self.current_version):
                  self.succeeded.emit({
-@@ -175,23 +357,55 @@
+@@ -175,23 +380,55 @@
              local_version = None
  
 -            if not installed:
@@ -698,7 +734,7 @@
 +                )
  
 -            asset_name = Path(str(asset["name"])).name
-@@ -198,27 +412,34 @@
+@@ -198,27 +435,35 @@
 -            expected_hash = _read_sidecar(asset_name, assets)
 -            temp_dir = Path(tempfile.mkdtemp(prefix="ahf_update_"))
 -            self.progress.emit(f"Загрузка пакета {asset_name}…")
@@ -753,6 +789,7 @@
 +                    if kind in ("patch", "patch_chain") and str(meta.get("from_version")) != local_version:
 +                        raise RuntimeError("Патч предназначен для другой установленной версии.")
 +
++            keep_download = True
 +            self.succeeded.emit({
 +                "update": True, "kind": kind, "current": self.current_version,
 +                "installed": local_version, "latest": latest_version, "name": asset_name,
@@ -760,15 +797,67 @@
 +                "url": release.get("html_url", ""), "notes": release.get("body", ""),
 +                "rollback": self.allow_downgrade, "manual_selection": self.target_release is not None,
 +            })
+
+@@ -232,4 +477,7 @@
+         except urllib.error.URLError as exc:
+             self.failed.emit(_network_error_message(exc))
+         except Exception as exc:
+             self.failed.emit(str(exc))
++        finally:
++            if temp_dir is not None and not keep_download:
++                _remove_owned_update_temp_dir(temp_dir)
+
+@@ -392,5 +640,24 @@
+                 update_error_prefix = "Не удалось завершить обновление AHF Control: "
+                 update_log_label = "Журнал: "
+                 update_window_title = "Обновление AHF Control"
+ 
++            cleanup_roots = [str(stage)]
++            download_dir = _owned_update_temp_dir(self.package_path.parent)
++            if download_dir is not None:
++                cleanup_roots.append(str(download_dir))
++            cleanup_payload = base64.b64encode(
++                json.dumps(cleanup_roots, ensure_ascii=False).encode("utf-8")
++            ).decode("ascii")
++            cleanup_script = (
++                "$roots = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString("
++                "[Convert]::FromBase64String('" + cleanup_payload + "'))); "
++                "Start-Sleep -Seconds 2; "
++                "foreach ($root in @($roots)) { "
++                "for ($attempt = 0; $attempt -lt 10; $attempt++) { "
++                "if (!(Test-Path -LiteralPath $root)) { break }; "
++                "try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop; break } "
++                "catch { Start-Sleep -Milliseconds 500 } } }"
++            )
++            encoded_cleanup = base64.b64encode(cleanup_script.encode("utf-16le")).decode("ascii")
++
+             ps_lines = [
+@@ -418,2 +685,3 @@
+                 '    Copy-Item -LiteralPath (Join-Path $stageRoot "install_manifest.json") -Destination (Join-Path $installRoot "install_manifest.json") -Force',
+                 "    Start-Process -FilePath (Join-Path $installRoot $ExeName) -WorkingDirectory $installRoot",
++                f"    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -WorkingDirectory $env:TEMP -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','{encoded_cleanup}') | Out-Null",
+
+@@ -445,4 +713,5 @@
+         except Exception as exc:
+             if stage is not None:
+                 shutil.rmtree(stage, ignore_errors=True)
++            _remove_owned_update_temp_dir(self.package_path.parent)
+             self.failed.emit(str(exc))
+
 --- a/tests/test_repository_sanity.py
 +++ b/tests/test_repository_sanity.py
-@@ -7,4 +7,5 @@
+@@ -4,3 +4,4 @@
+ import json
+ import re
++import tempfile
+ import unittest
+@@ -7,4 +8,5 @@
  from pathlib import Path
  
  from ui.interface_language import TRANSLATIONS
-+from services.github_updater import filter_releases_by_direction, build_delta_chain
++from services.github_updater import filter_releases_by_direction, build_delta_chain, _owned_update_temp_dir
  from version import APP_VERSION
-@@ -41,12 +42,21 @@
+@@ -41,12 +43,21 @@
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
          event_filter = source.split("    def eventFilter", 1)[1].split("    def change", 1)[0]
          paint_branch = event_filter.split("elif event_type == QEvent.Type.Paint", 1)[1]
@@ -791,7 +880,7 @@
  
      def test_translation_model_data_is_written_only_when_changed(self) -> None:
          source = (ROOT / "ui" / "interface_language.py").read_text(encoding="utf-8")
-@@ -91,4 +101,40 @@
+@@ -91,4 +102,47 @@
  
  
 +    def test_release_selector_separates_newer_and_older_stable_versions(self) -> None:
@@ -829,6 +918,13 @@
 +            {"tag_name": "v1.8.43", "assets": []},
 +        ]
 +        self.assertIsNone(build_delta_chain(releases, "1.8.43", "1.8.45"))
++
++    def test_update_cleanup_only_targets_owned_temp_folders(self) -> None:
++        temp_root = Path(tempfile.gettempdir()).resolve()
++        owned = _owned_update_temp_dir(temp_root / "ahf_update_test")
++        self.assertEqual(temp_root / "ahf_update_test", owned)
++        self.assertIsNone(_owned_update_temp_dir(temp_root / "unrelated_folder"))
++        self.assertIsNone(_owned_update_temp_dir(ROOT / "ahf_update_test"))
 +
  if __name__ == "__main__":
      unittest.main()
